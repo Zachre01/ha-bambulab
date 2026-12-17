@@ -6,76 +6,71 @@ import functools
 import os
 import re
 import time
+from datetime import datetime
 from pathlib import Path
-from datetime import datetime, timedelta
-from typing import Any, Optional, List, Dict
+from typing import Any
 
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers import (
-    device_registry,
-    entity_registry
-)
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry, entity_registry, issue_registry
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.const import (
-    EVENT_HOMEASSISTANT_STOP,
-    Platform
-)
-from homeassistant.helpers import issue_registry
-from homeassistant.helpers import entity_registry as er
 
 from .const import (
     BRAND,
+    CLEAR_FILE_CACHE_ALL,
+    CLEAR_FILE_CACHE_PRINTS,
+    CLEAR_FILE_CACHE_TIMELAPSE,
+    CLEAR_FILE_CACHE_TYPES,
     DOMAIN,
+    FILAMENT_DATA,
+    FILAMENT_INVENTORY_DATA,
     LOGGER,
     LOGGERFORHA,
-    Options,
     OPTION_NAME,
     PLATFORMS,
     SERVICE_CALL_EVENT,
     SERVICE_CALL_FUTURES,
     SERVICE_CALL_ID,
-    CLEAR_FILE_CACHE_ALL,
-    CLEAR_FILE_CACHE_PRINTS,
-    CLEAR_FILE_CACHE_TIMELAPSE,
-    CLEAR_FILE_CACHE_TYPES,
-    FILAMENT_DATA,
-    OPTION_FILAMENT_INVENTORY_INTERVAL,
-    DEFAULT_FILAMENT_INVENTORY_INTERVAL,
-    FILAMENT_INVENTORY_DATA,
+    Options,
 )
-
 from .file_cache import cache_root, legacy_cache_dir, migrate_legacy_cache
+from .makerworld import remove_legacy_makerworld_device
 from .pybambu import BambuClient
 from .pybambu.bambu_cloud import BambuCloud
-from .makerworld import remove_legacy_makerworld_device
-from .pybambu.utils import ams_tray_number_from_unique_id, build_print_project_file_command
-from .pybambu.models import FilamentInventory
+from .pybambu.commands import (
+    AMS_FILAMENT_DRYING_TEMPLATE,
+    AMS_FILAMENT_SETTING_TEMPLATE,
+    AMS_READ_RFID_GCODE,
+    AMS_READ_RFID_TEMPLATE,
+    DONE_LOAD_FILAMENT_TEMPLATE,
+    EXTRUDER_GCODE,
+    HOME_GCODE,
+    MOVE_AXIS_GCODE,
+    RETRY_LOAD_FILAMENT_TEMPLATE,
+    SEND_GCODE_TEMPLATE,
+    SKIP_OBJECTS_TEMPLATE,
+    SWITCH_AMS_TEMPLATE,
+)
 from .pybambu.const import (
-    AMS_MODELS,
     AMS_DRYING_MODELS,
+    AMS_MODELS,
     AMS_MODELS_AND_EXTERNAL_SPOOL,
     AMS_PLACEHOLDER_SERIALS,
     Features,
 )
-from .pybambu.commands import (
-    SEND_GCODE_TEMPLATE,
-    SKIP_OBJECTS_TEMPLATE,
-    MOVE_AXIS_GCODE,
-    HOME_GCODE,
-    EXTRUDER_GCODE,
-    SWITCH_AMS_TEMPLATE,
-    AMS_FILAMENT_SETTING_TEMPLATE,
-    AMS_READ_RFID_TEMPLATE,
-    AMS_READ_RFID_GCODE,
-    AMS_FILAMENT_DRYING_TEMPLATE,
-    RETRY_LOAD_FILAMENT_TEMPLATE,
-    DONE_LOAD_FILAMENT_TEMPLATE
+from .pybambu.utils import (
+    ams_tray_number_from_unique_id,
+    build_print_project_file_command,
 )
 
+# Seconds before a new address the printer announced, but that didn't answer, is tried again.
+# The printer announces itself every few seconds.
+ADDRESS_RETRY_INTERVAL = 300
 # How long unloading the integration waits for a reinitialization pass to stop, in seconds.
 REINITIALIZE_STOP_TIMEOUT = 30
 
@@ -169,8 +164,14 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         entry: ConfigEntry,
         slicer_settings_startup_delay: float = 0,
     ) -> None:
+        from homeassistant.helpers.storage import STORAGE_DIR
+
+        from .const import LEARNED_FILAMENTS_STORAGE_FILE
+
         self._hass = hass
         self._entry = entry
+        # Clients for BIQU Panda devices linked in the options, by kind (see panda_devices.py).
+        self.panda_devices = {}
         LOGGER.debug(f"ConfigEntry.Id: {entry.entry_id}")
 
         self.latest_usage_hours = float(entry.options.get('usage_hours', 0))
@@ -178,6 +179,9 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         config.update(entry.options.items())
         config['user_language'] = hass.config.language
         config['file_cache_path'] = self.get_file_cache_directory(config['serial'])
+        config["custom_filament_store_path"] = hass.config.path(
+            STORAGE_DIR, LEARNED_FILAMENTS_STORAGE_FILE
+        )
         config["slicer_settings_startup_delay"] = slicer_settings_startup_delay
         self.client = BambuClient(config)
         remove_legacy_makerworld_device(hass, entry)
@@ -185,6 +189,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
 
         self._updatedDevice = False
         self._shutdown = False
+        self._disconnected = False
         # Whether the control entities have been set up from the printer's data.
         self._controls_set_up = False
         # Reinitialization passes must not overlap, see _request_reinitialize.
@@ -193,6 +198,11 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         # Guards the access denied recovery so one failure episode triggers at most one
         # cloud lookup. Reset once the printer connects successfully again.
         self._access_denied_handled = False
+        # While the printer can't be reached, its LAN announcements are watched for a new address.
+        self._listening_for_printer = False
+        self._announcement_listener = None
+        self._address_check_running = False
+        self._failed_address = None
         self._hms_error_codes: set[str] = set()
         self._pending_hms_errors: list[dict[str, str]] = []
         self.data = self.get_model()
@@ -208,11 +218,10 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._async_shutdown)
         self._service_call_listener = self.hass.bus.async_listen(SERVICE_CALL_EVENT, self._handle_service_call_event)
 
-    @callback
-    def _async_shutdown(self, event: Event) -> None:
+    async def _async_shutdown(self, event: Event) -> None:
         """Call when Home Assistant is stopping."""
         LOGGER.debug("HOME ASSISTANT IS SHUTTING DOWN")
-        self.shutdown()
+        await self.async_disconnect()
 
     def event_handler(self, event: str):
         if self._shutdown:
@@ -240,6 +249,9 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         elif event == "event_printer_access_denied":
             self._hass.async_create_task(self._async_handle_access_denied())
 
+        elif event == "event_printer_unreachable":
+            self._start_listening_for_printer()
+
         elif event == "event_printer_no_external_storage":
             self._report_no_external_storage_issue()
 
@@ -261,6 +273,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         elif event == "event_printer_ready":
             # A successful connection ends any access denied episode.
             self._access_denied_handled = False
+            self._stop_listening_for_printer()
             self._controls_set_up = True
             self._printer_ready()
 
@@ -340,15 +353,21 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         LOGGER.debug("Starting MQTT")
         asyncio.create_task(self.listen())
 
-    def shutdown(self) -> None:
-        """ Halt the MQTT listener thread """
+    async def async_disconnect(self) -> None:
+        """Halt the MQTT listener thread."""
+        if self._disconnected:
+            # Home Assistant stopping after the entry was already unloaded.
+            return
+        self._disconnected = True
         self._shutdown = True
-        
+
         # Remove event listeners
         self._service_call_listener()
-        
-        # Disconnect client - this will handle its own thread cleanup
-        self.client.disconnect()
+        self._stop_listening_for_printer()
+
+        # Disconnecting waits for the client's threads to stop, which can take several
+        # seconds, so keep it off the event loop.
+        await self.hass.async_add_executor_job(self.client.disconnect)
 
     async def _publish(self, msg):
         return self.client.publish(msg)
@@ -1397,6 +1416,26 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         )
         return device_info
 
+    def get_panda_device(self, kind: str):
+        """DeviceInfo for a BIQU Panda device linked to this printer (see panda_devices.py)."""
+        from .panda_devices import PANDA_KINDS, device_identifier, firmware_version
+
+        printer_serial = self.config_entry.data["serial"]
+        device_type = self.config_entry.data["device_type"]
+        spec = PANDA_KINDS[kind]
+        client = self.panda_devices.get(kind)
+
+        device_info = DeviceInfo(
+            identifiers={device_identifier(self, kind)},
+            name=f"{device_type}_{printer_serial}_{spec.identifier_suffix}",
+            model=spec.model,
+            manufacturer="BIQU",
+            sw_version=(firmware_version(kind, client) if client else None) or "",
+            configuration_url=f"http://{client.host}/" if client else None,
+        )
+        self._set_via_device(device_info)
+        return device_info
+
     def get_hotend_rack_device(self):
         printer_serial = self.config_entry.data["serial"]
         device_type = self.config_entry.data["device_type"]
@@ -1462,6 +1501,28 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
                 # Camera option changed, need to poke bambu client to update its camera state:
                 self.client.set_camera_enabled(enable)
 
+    def get_print_snapshot_interval(self) -> int:
+        """Seconds between print snapshots, 0 when they are turned off."""
+        from .const import OPTION_PRINT_SNAPSHOT_INTERVAL
+
+        value = self.config_entry.options.get(OPTION_PRINT_SNAPSHOT_INTERVAL) or 0
+        try:
+            return max(0, int(value))
+        except ValueError:
+            return 0
+
+    def set_print_snapshot_interval(self, seconds: int) -> None:
+        """Store the print snapshot interval without reloading the integration."""
+        from .const import OPTION_PRINT_SNAPSHOT_INTERVAL
+
+        if seconds == self.get_print_snapshot_interval():
+            return
+        options = dict(self.config_entry.options)
+        options[OPTION_PRINT_SNAPSHOT_INTERVAL] = seconds
+        self._hass.config_entries.async_update_entry(self.config_entry, options=options)
+        # Let the snapshot image entity pick up the new interval straight away.
+        self.async_update_listeners()
+
     def get_option_value(self, option: Options) -> int:
         options = dict(self.config_entry.options)
         default = 0
@@ -1519,11 +1580,11 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
             is_fixable=False,
             severity=severity,
             translation_key=issue,
-            translation_placeholders={"device": f"'{self._printer_display_name()}'"},
+            translation_placeholders={"device": f"'{self.printer_display_name()}'"},
         )
 
-    def _printer_display_name(self) -> str:
-        """Name of the printer for repair text.
+    def printer_display_name(self) -> str:
+        """Name of the printer for repair text and the print history.
 
         LAN setups made before v2.2.17 saved an empty name (#2429), so fall back to
         the name shown for the printer's device, then to the name a LAN setup gives it now.
@@ -1559,7 +1620,22 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
                 options.get('email', ''),
                 options.get('username', ''),
                 auth_token)
-            devices = await self._hass.async_add_executor_job(bambu_cloud.get_device_list)
+            from .pybambu.bambu_cloud import CloudAuthError
+
+            try:
+                devices = await self._hass.async_add_executor_job(
+                    bambu_cloud.get_device_list, True
+                )
+            except CloudAuthError:
+                devices = None
+                if not options.get("local_mqtt", False):
+                    # Through the cloud broker the printer logs in with this token, not
+                    # the access code, so the token is what was refused (#2469).
+                    LOGGER.warning(
+                        "Bambu Cloud rejected the saved login. Sign in again to reconnect."
+                    )
+                    self._report_authentication_issue()
+                    return
             device = next((device for device in devices or [] if device.get('dev_id') == serial), None)
             new_access_code = '' if device is None else device.get('dev_access_code', '')
             if new_access_code != '' and new_access_code != options.get('access_code', ''):
@@ -1574,12 +1650,105 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
                 return
             if new_access_code != '' and new_access_code == options.get('access_code', ''):
                 # The stored code still matches the cloud - the rejection has another cause,
-                # such as the printer being powered off or mid-boot. Nothing to repair here.
+                # such as the printer being powered off or mid-boot. Nothing to repair here,
+                # unless the printer moved and another one now has its old address.
                 LOGGER.debug("Printer rejected the access code but it matches Bambu Cloud. Not an access code problem.")
+                self._start_listening_for_printer()
                 return
         # LAN-only setup, or the cloud lookup failed - the user has to read the new code off
         # the printer's screen, so tell them with a visible repair issue instead of a log line.
         self._report_access_code_rejected_issue()
+
+    def _start_listening_for_printer(self):
+        # A local connection only has the stored address to go by, so it never recovers on its
+        # own when the router gives the printer a different one. The printer's own LAN
+        # announcements say where it went, without asking Bambu Cloud. Called for every failed
+        # connection attempt, so every few seconds while the printer is off.
+        from .printer_address import can_follow
+
+        if self._listening_for_printer or not can_follow(self.config_entry.options):
+            return
+        self._listening_for_printer = True
+        self._hass.async_create_task(self._async_open_announcement_listener())
+
+    async def _async_open_announcement_listener(self):
+        from .printer_address import listen_for_printer
+
+        transport = await listen_for_printer(
+            self.config_entry.data["serial"], self._printer_announced
+        )
+        if transport is None:
+            return
+        if (
+            not self._listening_for_printer
+            or self._shutdown
+            or self._announcement_listener is not None
+        ):
+            # Connected again, or unloaded, while the socket was being opened.
+            transport.close()
+            return
+        self._announcement_listener = transport
+
+    def _stop_listening_for_printer(self):
+        self._listening_for_printer = False
+        if self._announcement_listener is not None:
+            self._announcement_listener.close()
+            self._announcement_listener = None
+
+    @callback
+    def _printer_announced(self, address: str):
+        # Arrives every few seconds from a printer that is switched on.
+        if (
+            address == self.config_entry.options.get("host")
+            or self._address_check_running
+        ):
+            return
+        if self._failed_address is not None:
+            failed_address, failed_at = self._failed_address
+            if (
+                failed_address == address
+                and time.monotonic() - failed_at < ADDRESS_RETRY_INTERVAL
+            ):
+                return
+        self._address_check_running = True
+        # In the background as it can take half a minute, which would hold up startup.
+        self._hass.async_create_background_task(
+            self._async_follow_moved_printer(address),
+            name="bambu_lab printer address check",
+        )
+
+    async def _async_follow_moved_printer(self, address: str):
+        from .printer_address import verify_moved_printer
+
+        try:
+            changes = await self._hass.async_add_executor_job(
+                verify_moved_printer,
+                self.config_entry.data,
+                self.config_entry.options,
+                address,
+            )
+        except Exception as e:
+            LOGGER.error(
+                f"Checking the printer's new address failed: {type(e)} Args: {e}"
+            )
+            changes = None
+        finally:
+            self._address_check_running = False
+        if changes is None:
+            self._failed_address = (address, time.monotonic())
+            return
+        if self._shutdown:
+            return
+        self._stop_listening_for_printer()
+        LOGGER.info(
+            f"Printer moved to {changes['host']}. Updating the config entry and reloading."
+        )
+        self._hass.config_entries.async_update_entry(
+            entry=self.config_entry,
+            data=self.config_entry.data,
+            options={**self.config_entry.options, **changes},
+        )
+        await self.hass.config_entries.async_reload(self.config_entry.entry_id)
 
     def _report_access_code_rejected_issue(self):
         self._report_generic_issue("access_code_rejected", True)
@@ -1747,7 +1916,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         return files
 
     @staticmethod
-    def _cache_sidecar_extensions(file_type: str) -> List[str]:
+    def _cache_sidecar_extensions(file_type: str) -> list[str]:
         if file_type == 'prints':
             return ['.jpg', '.jpeg', '.png', '.slice_info.config', '.gcode']
         if file_type in ['gcode', 'timelapse']:
@@ -1755,7 +1924,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         return []
 
     @staticmethod
-    def _cache_part_patterns(file_type: str) -> List[str]:
+    def _cache_part_patterns(file_type: str) -> list[str]:
         type_patterns = {
             'prints': ['*.3mf.part'],
             'gcode': ['*.gcode.part'],
@@ -1764,7 +1933,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         return type_patterns.get(file_type, [])
 
     @staticmethod
-    def _cache_sidecar_paths(file_path: Path, file_type: str) -> List[Path]:
+    def _cache_sidecar_paths(file_path: Path, file_type: str) -> list[Path]:
         return [file_path.with_suffix(extension) for extension in BambuDataUpdateCoordinator._cache_sidecar_extensions(file_type)]
 
     async def delete_cached_file(self, relative_path: str) -> dict[str, Any]:
@@ -1816,7 +1985,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         LOGGER.info("Deleted cached file %s (%d files)", file_path, deleted_count)
         return {"success": True, "deleted_count": deleted_count}
 
-    async def clear_file_cache(self, file_type: str = 'all') -> Dict[str, Any]:
+    async def clear_file_cache(self, file_type: str = "all") -> dict[str, Any]:
         """Clear the file cache."""
         cache_dir = self.get_file_cache_directory()
         if not cache_dir or not os.path.exists(cache_dir):

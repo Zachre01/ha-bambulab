@@ -1,114 +1,113 @@
 from __future__ import annotations
 
+import asyncio
 import copy
 import ftplib
+import html
+import io
 import json
 import math
 import os
-import io
-import html
-import re
 import random
-import threading
+import re
 import shutil
+import threading
 import time
-
+import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, timedelta
-from dateutil import parser, tz
+from datetime import datetime, timedelta
 from pathlib import Path
 from zipfile import ZipFile
-from typing import List, Union
-import xml.etree.ElementTree as ElementTree
+
+from dateutil import parser, tz
 from PIL import Image
-import asyncio
 
 from .air_purifier import AirPurifier
 from .bambu_cloud import CloudAuthError
-from .filament_colors import get_filament_color_name
-from .utils import (
-    search,
-    fan_percentage,
-    fan_percentage_to_gcode,
-    get_current_stage,
-    get_filament_name,
-    get_ip_address_from_int,
-    get_printer_type,
-    get_speed_name,
-    get_hw_version,
-    get_sw_version,
-    compare_version,
-    get_end_time,
-    get_HMS_error_text,
-    get_print_error_text,
-    get_HMS_severity,
-    get_HMS_module,
-    set_temperature_to_gcode,
-    get_upgrade_url,
-    upgrade_template,
-    get_wiki_url_for_hms_error,
-    ams_tray_spool_loaded,
+from .commands import (
+    AIRDUCT_SET_MODE_TEMPLATE,
+    BUZZER_SET_ALARM,
+    BUZZER_SET_BEEPING,
+    BUZZER_SET_SILENT,
+    CHAMBER_LIGHT_2_OFF,
+    CHAMBER_LIGHT_2_ON,
+    CHAMBER_LIGHT_OFF,
+    CHAMBER_LIGHT_ON,
+    GET_VERSION,
+    HEATBED_LIGHT_OFF,
+    HEATBED_LIGHT_ON,
+    PROMPT_SOUND_DISABLE,
+    PROMPT_SOUND_ENABLE,
+    SPEED_PROFILE_TEMPLATE,
+    SWITCH_LIVEVIEW_CAMERA_TEMPLATE,
 )
 from .const import (
-    LOGGER,
-    Features,
-    FansEnum,
-    HMS_STATUS_CODES,
-    Home_Flag_Values,
-    Stat_Flag_Values,
-    Printers,
-    SPEED_PROFILE,
-    GCODE_STATE_OPTIONS,
-    PRINT_TYPE_OPTIONS,
     AIRDUCT_MODES,
     AMS_CONNECTED_NOZZLES,
-    AMS_PLACEHOLDER_SERIALS,
-    LIVEVIEW_CAMERAS,
-    NOZZLE_SIDES,
-    TempEnum,
-    Print_Fun_Values,
-    Print_Flag3_Values,
-    UNKNOWN_TRAY_LABEL,
-    AMS_STATUS_MAIN,
-    AMS_STATUS_MAIN_IDLE,
-    AMS_STATUS_MAIN_FILAMENT_CHANGE,
-    AMS_STATUS_MAIN_ASSIST,
     AMS_FILAMENT_CHANGE_STEPS,
-    AMSTrayStateFlags,
+    AMS_PLACEHOLDER_SERIALS,
+    AMS_STATUS_MAIN,
+    AMS_STATUS_MAIN_ASSIST,
+    AMS_STATUS_MAIN_FILAMENT_CHANGE,
+    AMS_STATUS_MAIN_IDLE,
+    GCODE_STATE_OPTIONS,
+    HMS_STATUS_CODES,
+    LIVEVIEW_CAMERAS,
+    LOGGER,
+    NOZZLE_SIDES,
+    PRINT_TYPE_OPTIONS,
     RACK_AMS_MODULES,
     RACK_AMS_SLOT_COUNT,
     RACK_AMS_TYPES,
+    SPEED_PROFILE,
     SWAPTEK_TOOL_COUNT,
+    UNKNOWN_TRAY_LABEL,
+    AMSTrayStateFlags,
+    FansEnum,
+    Features,
+    Home_Flag_Values,
+    Print_Flag3_Values,
+    Print_Fun_Values,
+    Printers,
+    Stat_Flag_Values,
+    TempEnum,
 )
-from .commands import (
-    GET_VERSION,
-    CHAMBER_LIGHT_ON,
-    CHAMBER_LIGHT_OFF,
-    CHAMBER_LIGHT_2_ON,
-    CHAMBER_LIGHT_2_OFF,
-    PROMPT_SOUND_ENABLE,
-    PROMPT_SOUND_DISABLE,
-    AIRDUCT_SET_MODE_TEMPLATE,
-    SPEED_PROFILE_TEMPLATE,
-    SWITCH_LIVEVIEW_CAMERA_TEMPLATE,
-    BUZZER_SET_SILENT,
-    BUZZER_SET_ALARM,
-    BUZZER_SET_BEEPING,
-    HEATBED_LIGHT_ON,
-    HEATBED_LIGHT_OFF,
-)
+from .filament_colors import get_filament_color_name
 from .media_sources import (
     Ftps990MediaSource,
+    ProgressCallback,
     RemoteMediaError,
     RemoteMediaFile,
     RemoteMediaSource,
-    ProgressCallback,
     Tcp6000MediaSource,
     canonical_storage,
     dedupe_remote_files,
     sort_newest_first,
     source_priority,
     storage_cache_segment,
+)
+from .utils import (
+    ams_tray_spool_loaded,
+    compare_version,
+    fan_percentage,
+    fan_percentage_to_gcode,
+    get_current_stage,
+    get_end_time,
+    get_filament_name,
+    get_HMS_error_text,
+    get_HMS_module,
+    get_HMS_severity,
+    get_hw_version,
+    get_ip_address_from_int,
+    get_print_error_text,
+    get_printer_type,
+    get_speed_name,
+    get_sw_version,
+    get_upgrade_url,
+    get_wiki_url_for_hms_error,
+    search,
+    set_temperature_to_gcode,
+    upgrade_template,
 )
 
 # Seconds between get_version requests while the firmware version or the serial of an attached AMS
@@ -117,6 +116,8 @@ VERSION_INFO_RETRY_MIN = 5
 VERSION_INFO_RETRY_MAX = 300
 # How many remote file names to log when no model candidate matches the running job.
 MODEL_CANDIDATES_LOGGED = 40
+# Minimum time between remote model download progress updates.
+MODEL_DOWNLOAD_PROGRESS_INTERVAL = 10.0
 
 # AMS HT units report ids from 128 up.
 AMS_HT_FIRST_ID = 128
@@ -456,7 +457,11 @@ class Device:
                 return self.supports_sw_version("01.08.50.18")
             return True
         elif feature == Features.AMS_REMOTE_DRYING:
-            return self.print_fun.remote_drying_supported
+            # A1 and P1 printers acknowledge the drying command but ignore it unless "fun2"
+            # advertises it. Others, such as the X1C, can start drying without the flag.
+            if model in (a1_printers | p1_printers):
+                return self.print_fun.remote_drying_advertised
+            return True
         elif feature == Features.AMS_DRYING_SETTINGS:
             if model in p2_printers:
                 return self.supports_sw_version("01.01.50.40")
@@ -731,13 +736,34 @@ class Temperature:
         self.target_nozzle_temps = { 0:0, 1: 0, 15: 0}
         self._temp_reported_at = {}
 
+    def _mounted_printtool(self):
+        """The PrintTool on a Swaptek carriage once its temperature is known, else None.
+
+        After a tool change the P3C's extruder block can describe the PrintTool that was
+        just parked for a while, as it cools to standby (#2490). The rack reports every
+        tool's own temperature, so the mounted tool's entry is the reliable source.
+        """
+        rack = self._client._device.hotend_rack
+        if not rack.is_swaptek or rack.mounted_slot_id is None:
+            return None
+        tool = rack.hotends.get(rack.mounted_slot_id)
+        if tool is None or tool.temperature is None:
+            return None
+        return tool
+
     @property
     def active_nozzle_temperature(self):
+        tool = self._mounted_printtool()
+        if tool is not None:
+            return tool.temperature
         active_nozzle = self._client._device.extruder.active_nozzle_index
         return self.nozzle_temps[active_nozzle]
 
     @property
     def active_nozzle_target_temperature(self):
+        tool = self._mounted_printtool()
+        if tool is not None:
+            return tool.target_temperature
         active_nozzle = self._client._device.extruder.active_nozzle_index
         return self.target_nozzle_temps[active_nozzle]
 
@@ -1320,6 +1346,15 @@ def model_name_pattern(name: str) -> re.Pattern:
     return re.compile("".join(parts), re.IGNORECASE)
 
 
+def is_same_reported_name(title: str, reported_name: str) -> bool:
+    """Whether a printer's reported name is this title. P1 and A1 printers report "/" as "_"."""
+
+    def normalize(name: str) -> str:
+        return "".join("_" if c in FILENAME_ILLEGAL_CHARS else c for c in name).strip()
+
+    return normalize(title) == normalize(reported_name)
+
+
 def strip_model_extension(filename: str) -> str:
     lowered = filename.lower()
     for extension in ('.gcode.3mf', '.3mf'):
@@ -1506,6 +1541,8 @@ class PrintJob:
         self._media_unreachable_warned = False
         # Set once the hint to sign in to Bambu Cloud has been logged, so it isn't repeated each print.
         self._cloud_task_hint_logged = False
+        # The same for the hint that a local print has no cloud task to fall back on.
+        self._no_cloud_task_hint_logged = False
         self._task_data = None
         self._cloud_task_retries = 0
         # None until the cloud has been asked about the print that is running.
@@ -1637,7 +1674,32 @@ class PrintJob:
     @property
     def subtask_name(self) -> str:
         return None if self._subtask_name == "" else self._subtask_name
-    
+
+    @property
+    def task_name(self) -> str | None:
+        """The name of the print to show to the user.
+
+        For a MakerWorld print the printer reports the print profile's title as the subtask name. The
+        job's cloud task has the model's name too. Use subtask_name to find the print's files.
+        """
+        # Read once, a new print clears it on another thread.
+        task = self._task_data
+        if (
+            self._subtask_name != ""
+            and task is not None
+            and self._is_own_cloud_task(task)
+        ):
+            model_title = task.get("designTitle")
+            profile_title = task.get("instanceTitle")
+            # A name the user gave the print is not the profile title and is kept.
+            if (
+                model_title
+                and profile_title
+                and is_same_reported_name(profile_title, self._subtask_name)
+            ):
+                return model_title
+        return self.subtask_name
+
     @property
     def print_type(self) -> str:
         return "unknown" if self._print_type == "" else self._print_type
@@ -1673,6 +1735,9 @@ class PrintJob:
             self.gcode_state = "unknown"
         if previous_gcode_state != self.gcode_state:
             LOGGER.debug(f"GCODE_STATE: {previous_gcode_state} -> {self.gcode_state}")
+        if self.gcode_state in ("PREPARE", "SLICING"):
+            # The printer keeps reporting the previous print's mc_percent until the new one is running.
+            self.print_percentage = 0
         old_gcode_file = self.gcode_file
         self.gcode_file = data.get("gcode_file", self.gcode_file)
         if old_gcode_file != self.gcode_file:
@@ -2450,18 +2515,30 @@ class PrintJob:
 
         total_start_time = time.time()
         last_percentage = -1
+        last_progress_time: float | None = None
         self._ftp_download_percentage = 0
 
         def download_progress_callback(percentage: int) -> None:
-            nonlocal last_percentage
+            nonlocal last_percentage, last_progress_time
             if last_percentage == percentage:
                 return
-            LOGGER.debug(f"Remote model download progress: {percentage:.0f}%")
+
             self._ftp_download_percentage = int(percentage)
-            last_percentage = percentage
             self._client.callback("event_printer_data_update")
             if progress_callback:
                 progress_callback(percentage)
+
+            current_time = time.monotonic()
+            if (
+                percentage < 100
+                and last_progress_time is not None
+                and current_time - last_progress_time < MODEL_DOWNLOAD_PROGRESS_INTERVAL
+            ):
+                return
+
+            LOGGER.debug(f"Remote model download progress: {percentage:.0f}%")
+            last_percentage = percentage
+            last_progress_time = current_time
 
         try:
             downloaded_size = self._download_remote_file_atomic(
@@ -2470,7 +2547,7 @@ class PrintJob:
                 cache_file_path,
                 progress_callback=download_progress_callback,
             )
-            self._ftp_download_percentage = 100
+            download_progress_callback(100)
             download_time = time.time() - total_start_time
             download_speed = downloaded_size / download_time if download_time > 0 else 0
             LOGGER.debug(
@@ -2654,7 +2731,7 @@ class PrintJob:
                 return result
         return None
 
-    def _attempt_ftp_download(self, ftp) -> Union[str, None]:
+    def _attempt_ftp_download(self, ftp) -> str | None:
 
         filenames_to_try = []
 
@@ -2820,7 +2897,7 @@ class PrintJob:
         return deleted_count
 
     @staticmethod
-    def _cache_entry_size(primary_file: Path, extra_extensions: List[str]) -> int:
+    def _cache_entry_size(primary_file: Path, extra_extensions: list[str]) -> int:
         """Size in bytes of a cached file plus any sidecars that are pruned with it."""
         size = 0
         base_name = os.path.splitext(primary_file)[0]
@@ -2951,7 +3028,7 @@ class PrintJob:
             return
         if self._client._timelapse_cache_count == 0:
             return
-        thread = threading.Thread(target=self._async_download_timelapse)
+        thread = threading.Thread(target=self._async_download_timelapse, daemon=True)
         thread.start()
         
     def _async_download_timelapse(self):
@@ -3012,7 +3089,36 @@ class PrintJob:
                                 f"Downloading timelapse '{remote_file.path}' from "
                                 f"{remote_file.source}/{remote_file.storage}"
                             )
-                            self._download_remote_file_atomic(source, remote_file, local_file_path)
+                            last_percentage = -1
+                            last_progress_time: float | None = None
+
+                            def download_progress_callback(percentage: int) -> None:
+                                nonlocal last_percentage, last_progress_time
+                                if last_percentage == percentage:
+                                    return
+
+                                current_time = time.monotonic()
+                                if (
+                                    percentage < 100
+                                    and last_progress_time is not None
+                                    and current_time - last_progress_time
+                                    < MODEL_DOWNLOAD_PROGRESS_INTERVAL
+                                ):
+                                    return
+
+                                LOGGER.debug(
+                                    f"Timelapse download progress: {percentage:.0f}%"
+                                )
+                                last_percentage = percentage
+                                last_progress_time = current_time
+
+                            self._download_remote_file_atomic(
+                                source,
+                                remote_file,
+                                local_file_path,
+                                progress_callback=download_progress_callback,
+                            )
+                            download_progress_callback(100)
 
                         self._download_timelapse_thumbnail(source, remote_file, local_file_path)
                         self.last_timelapse_path = str(local_file_path)
@@ -3057,7 +3163,10 @@ class PrintJob:
         if self._ftpThread is None:
             # Only start a new thread if there
             LOGGER.debug("Starting remote media thread.")
-            self._ftpThread = threading.Thread(target=self._async_download_task_data_from_printer)
+            self._ftpThread = threading.Thread(
+                target=self._async_download_task_data_from_printer,
+                daemon=True,
+            )
             self._ftpThread.start()
         else:
             LOGGER.debug("Remote media thread already running.")
@@ -3066,6 +3175,7 @@ class PrintJob:
     def _clear_model_data(self):
         LOGGER.debug("Clearing model data")
         self._loaded_model_data = False
+        self._task_data = None
         self._model_metadata_loaded = False
         self._cloud_task_retries = 0
         self._next_cloud_task_retry_at = None
@@ -3192,6 +3302,18 @@ class PrintJob:
 
             slice_info_bytes = self._read_active_metadata_file(source, f"{metadata_dir}/slice_info.config")
             if slice_info_bytes:
+                project_settings_bytes = self._read_active_metadata_file(
+                    source, f"{metadata_dir}/project_settings.config"
+                )
+                if project_settings_bytes:
+                    try:
+                        self._client.slicer_settings.learned.learn_from_project_settings(
+                            project_settings_bytes
+                        )
+                    except Exception as e:
+                        LOGGER.debug(
+                            f"Failed to learn custom filaments from project_settings.config: {e}"
+                        )
                 plate_json_bytes = self._read_active_metadata_file(
                     source, f"{metadata_dir}/plate_{self.plate_idx}.json"
                 )
@@ -3344,7 +3466,20 @@ class PrintJob:
 
         H2D firmware keeps jobs sent from Bambu Studio on internal storage, which it won't list for
         the integration (#2417). The cloud task carries the same weight, cover and AMS usage.
+        A local print, such as a job uploaded with "Send" and started on the touchscreen, has no
+        cloud task, so signing in doesn't help there.
         """
+        if self._print_type == "local":
+            if self._no_cloud_task_hint_logged:
+                return
+            self._no_cloud_task_hint_logged = True
+            LOGGER.warning(
+                "Couldn't read this print's file from the printer, and a print started on the printer "
+                "or sent over LAN has no Bambu Cloud print task, so print weight, cover image and filament "
+                "usage stay empty. To get them, print from a USB stick or SD card, or start the job with "
+                "Print in Bambu Studio while the integration is signed in to Bambu Cloud."
+            )
+            return
         if self._cloud_task_hint_logged or self._client.bambu_cloud.auth_token != "":
             return
         self._cloud_task_hint_logged = True
@@ -3423,6 +3558,18 @@ class PrintJob:
                     plate_json_bytes = pjson_buf.getvalue()
                 except Exception as e:
                     LOGGER.debug(f"Failed to download {target_plate_json}: {e}")
+
+            if "project_settings.config" in files:
+                try:
+                    settings_buf = io.BytesIO()
+                    ftp.retrbinary("RETR project_settings.config", settings_buf.write)
+                    self._client.slicer_settings.learned.learn_from_project_settings(
+                        settings_buf.getvalue()
+                    )
+                except Exception as e:
+                    LOGGER.debug(
+                        f"Failed to learn custom filaments from project_settings.config: {e}"
+                    )
 
             pick_image_bytes = None
             # Like the cover, single-plate exports can name the pick image pick_1.png
@@ -3516,6 +3663,10 @@ class PrintJob:
 
             # Open the 3mf zip archive
             with ZipFile(model_file_path) as archive:
+                try:
+                    self._client.slicer_settings.learned.learn_from_3mf(archive)
+                except Exception as e:
+                    LOGGER.error(f"Failed to learn custom filaments from 3mf: {e}")
                 slice_info_bytes = archive.read('Metadata/slice_info.config')
                 slice_info = ElementTree.fromstring(slice_info_bytes)
                 plate = slice_info.find('plate')
@@ -5446,7 +5597,7 @@ class AMSTray:
         if not tray_type or tray_type in ("", "Empty"):
             return UNKNOWN_TRAY_LABEL
         if idx:
-            name = get_filament_name(idx, self._client.slicer_settings.custom_filaments)
+            name = get_filament_name(idx, self._client.slicer_settings.filaments)
             if name not in ("unknown", "Empty"):
                 return name
         return tray_type
@@ -5916,6 +6067,7 @@ class PrintError:
 
     def __init__(self, client):
         self._error = None
+        self._code = 0
         self._client = client
         
     def print_update(self, data) -> bool:
@@ -5928,6 +6080,7 @@ class PrintError:
         if 'print_error' in data.keys():
             errors = None
             code = data.get('print_error')
+            self._code = int(code or 0)
             if code != 0:
                 code = f'0{int(code):x}'
                 code = code[slice(0,4,1)] + "_" + code[slice(4,8,1)]
@@ -5954,6 +6107,13 @@ class PrintError:
     @property
     def on(self) -> int:
         return self._error is not None
+
+    @property
+    def awaiting_filament_load_confirmation(self) -> bool:
+        """The printer is waiting for Retry / Continue after loading an external spool."""
+        from .const import FILAMENT_LOAD_CONFIRMATION_ERRORS
+
+        return self._code in FILAMENT_LOAD_CONFIRMATION_ERRORS
 
 
 @dataclass
@@ -6267,11 +6427,11 @@ class PrintFun:
         return self._encryption_enabled
 
     @property
-    def remote_drying_supported(self) -> bool:
-        """Whether the firmware accepts AMS drying commands over the network.
+    def remote_drying_advertised(self) -> bool:
+        """Whether the firmware advertises remote AMS drying (Bambu Studio's condition).
 
-        Printers that don't report "fun2" (A1, P1 series) acknowledge the command
-        with "success" but never start drying.
+        A missing flag doesn't prove that the command is ignored: drying starts on an X1C
+        that doesn't advertise it (PR #2411). Use Features.AMS_REMOTE_DRYING instead.
         """
         from .const import Print_Fun2_Values
 
@@ -6284,15 +6444,6 @@ class PrintFun:
         return (fun2 & Print_Fun2_Values.REMOTE_DRYING) != 0
 
 
-@dataclass
-class FilamentInfo:
-    name: str
-    filament_vendor: str
-    filament_type: str
-    filament_density: float
-    nozzle_temperature: int
-    nozzle_temperature_range_high: int
-    nozzle_temperature_range_low: int
 
 # Example custom filament;
 # {
@@ -6317,16 +6468,44 @@ class SlicerSettings:
     custom_filaments: dict = field(default_factory=dict)
 
     def __init__(self, client, startup_delay: float = 0):
+        from .learned_filaments import get_learned_filament_store
+
         self._client = client
         self.custom_filaments = {}
         self._startup_delay = max(0, startup_delay)
         self._startup_delay_pending = True
+        # Filaments seen in print files. The only source of custom filament names in LAN mode.
+        self.learned = get_learned_filament_store(
+            getattr(client, "custom_filament_store_path", None)
+        )
+        self.learned.add_listener(self._on_filaments_learned)
+
+    def _on_filaments_learned(self, filament_ids: set):
+        """Rename loaded trays that fell back to their type for a filament just learned.
+
+        Without this a tray keeps showing "PLA" until the printer happens to resend it."""
+        device = getattr(self._client, "_device", None)
+        if device is None:
+            return
+        trays = list(device.external_spool)
+        for ams in list(device.ams.data.values()):
+            trays.extend(tray for tray in ams.tray if tray is not None)
+        renamed = False
+        for tray in trays:
+            if tray.idx in filament_ids and tray.name == tray.type:
+                tray.name = tray._resolve_tray_name(tray.idx, tray.type)
+                renamed = renamed or tray.name != tray.type
+        if renamed:
+            self._client.callback("event_printer_data_update")
 
     @property
     def filaments(self):
-        return self.custom_filaments
+        """Custom filaments by id. Cloud presets win over ones learned from print files."""
+        return {**self.learned.filaments, **self.custom_filaments}
 
     def _load_custom_filaments(self, slicer_settings: dict):
+        from .learned_filaments import FilamentInfo
+
         filaments = slicer_settings.get("filament")
         if filaments is not None:
             # Build the new set aside and swap it in whole, so readers on other threads

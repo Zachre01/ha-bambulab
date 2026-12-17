@@ -15,25 +15,25 @@ import struct
 import threading
 import time
 import uuid
-
 from dataclasses import dataclass
 from typing import Any
 
 import paho.mqtt.client as mqtt
 
 from .bambu_cloud import BambuCloud
-from .const import (
-    LOGGER,
-    Features,
-)
-from .models import Device, SlicerSettings
 from .commands import (
     GET_VERSION,
     PUSH_ALL,
     START_PUSH,
 )
+from .const import (
+    LOGGER,
+    Features,
+)
 from .mock_mqtt_client import MockMQTTClient
+from .models import Device, SlicerSettings
 from .utils import safe_json_loads
+
 
 class WatchdogThread(threading.Thread):
 
@@ -308,12 +308,14 @@ class MqttThread(threading.Thread):
                 if exceptionSeen != "TimeoutError":
                     LOGGER.debug(f"TimeoutError: {e}.")
                 exceptionSeen = "TimeoutError"
+                self._client.on_connect_fail()
                 if self._stop_event.wait(5):
                     break
             except ConnectionError as e:
                 if exceptionSeen != "ConnectionError":
                     LOGGER.debug(f"ConnectionError: {e}.")
                 exceptionSeen = "ConnectionError"
+                self._client.on_connect_fail()
                 if self._stop_event.wait(5):
                     break
             except socket.gaierror as e:
@@ -340,6 +342,7 @@ class MqttThread(threading.Thread):
                 )
                 break
             except OSError as e:
+                self._client.on_connect_fail()
                 if e.errno == 113:
                     if exceptionSeen != "OSError113":
                         LOGGER.debug(f"OSError: {e}.")
@@ -492,6 +495,8 @@ class BambuClient:
         self._timelapse_cache_count = max(-1, int(config.get('timelapse_cache_count', 0)))
         self._disable_ssl_verify = config.get('disable_ssl_verify', False)
         self._cache_path = config.get('file_cache_path', f'/media/ha-bambulab/{self._serial}')
+        # Shared by all printers so a custom filament learned on one names trays on the others.
+        self.custom_filament_store_path = config.get("custom_filament_store_path")
         self._tcp6000_media_supported = None
         self._tcp6000_media_storages = []
         self._tcp6000_media_probe_time = 0.0
@@ -634,6 +639,7 @@ class BambuClient:
             self.client.enable_logger()
         self._callback = callback
         self.client.on_connect = self.on_connect
+        self.client.on_connect_fail = self.on_connect_fail
         self.client.on_disconnect = self.on_disconnect
         self.client.on_message = self.on_message
         # Set reconnect polling back off. Starting at 1s doubling up to 30s between connection attempts.
@@ -676,6 +682,15 @@ class BambuClient:
             return
         LOGGER.debug(f"On Connect: Connected to printer: {result_code}")
         self._on_connect()
+
+    def on_connect_fail(
+        self, client_: mqtt.Client | None = None, userdata: None = None
+    ):
+        """Called when a connection attempt fails: by MqttThread for the first connection and
+        by paho for its own reconnects."""
+        if self._local_mqtt:
+            # The printer is off or its IP address changed. The coordinator finds out which.
+            self.callback("event_printer_unreachable")
 
     def start_camera(self):
         if not self._device.supports_feature(Features.CAMERA_RTSP):
@@ -1073,7 +1088,8 @@ class BambuClient:
             return return_result
         except OSError as e:
             LOGGER.error(f"Connection test to '{host}' failed: {type(e)} Args: {e}")
-            return e.errno
+            # A socket timeout has no errno.
+            return -1 if isinstance(e, TimeoutError) else e.errno
         except queue.Empty:
             LOGGER.error(f"Connection test to '{host}' failed with timeout")
             return -1
