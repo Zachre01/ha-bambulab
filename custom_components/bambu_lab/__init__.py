@@ -6,6 +6,7 @@ import os
 import uuid
 from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 from aiohttp import web
 from homeassistant.components.diagnostics import async_redact_data
@@ -16,8 +17,16 @@ from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
     SupportsResponse,
+    callback,
+)
+from homeassistant.helpers import (
+    entity_registry as er,
+)
+from homeassistant.helpers import (
+    issue_registry,
 )
 
+from .account_discovery import account_issue_id, start_account_discovery
 from .ams_heater_controller import async_setup_ams_heaters
 from .config_flow import CONFIG_VERSION
 from .const import (
@@ -47,6 +56,7 @@ from .frontend import BambuLabCardRegistration
 from .log_redaction import install_logging_filter, register_auth_token, register_serial
 from .makerworld import create_makerworld_coordinator
 from .pybambu.bambu_cloud import BambuCloud
+from .pybambu.const import SWAPTEK_TOOL_COUNT
 from .pybambu.utils import normalize_service_target
 
 
@@ -561,7 +571,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry=entry,
         slicer_settings_startup_delay=_slicer_settings_startup_delay(hass, entry),
     )
+    # Constructing the client doesn't read the learned filaments file, as that
+    # open() would be a blocking call in the event loop (#2539). Read it here in
+    # the executor instead, so the persisted names are in memory before the
+    # first refresh resolves tray names from them.
+    await hass.async_add_executor_job(coordinator.client.slicer_settings.learned.load)
     await coordinator.async_config_entry_first_refresh()
+    # Other printers on this entry's Bambu account are offered under Discovered.
+    start_account_discovery(hass, entry, coordinator)
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     coordinator.ams_heaters = async_setup_ams_heaters(hass, entry, coordinator)
@@ -681,6 +698,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     LOGGER.debug("async_remove_entry")
     if _is_printer_entry(entry):
         await _async_unregister_unused_cards(hass, entry)
+    serial = getattr(entry, "data", {}).get("serial")
+    if serial:
+        issue_registry.async_delete_issue(hass, DOMAIN, account_issue_id(serial))
 
 
 async def _async_migrate_other_legacy_file_caches(
@@ -766,6 +786,28 @@ async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await async_setup_entry(hass, entry)
 
 
+# Map swaptek keys back to the canonical description keys.
+_SWAPTEK_LEGACY_TO_CANONICAL = {
+    "part_fan": "cooling_fan",
+    "right_aux_fan": "aux_fan",
+    "left_aux_fan": "secondary_aux_fan",
+    "part_fan_speed": "cooling_fan_speed",
+    "right_aux_fan_speed": "aux_fan_speed",
+    "left_aux_fan_speed": "secondary_aux_fan_speed",
+    "exhaust_fan": "chamber_fan",
+    "exhaust_fan_speed": "chamber_fan_speed",
+    "h3c_chamber_fan": "ams3h_chamber_fan",
+    "h3c_chamber_fan_speed": "ams3h_chamber_fan_speed",
+}
+
+# Entities that now default to disabled. Existing users who still have them
+# enabled get them disabled once on upgrade.
+_DISABLED_BY_DEFAULT_KEYS = {
+    "gcode_file",
+    "gcode_file_downloaded",
+}
+
+
 async def async_migrate_entry(hass, config_entry: ConfigEntry):
     """Migrate old entry."""
     LOGGER.debug(f"async_migrate_entry {config_entry.version}")
@@ -778,6 +820,7 @@ async def async_migrate_entry(hass, config_entry: ConfigEntry):
         return True
 
     LOGGER.debug("config_entry migration from version %s", config_entry.version)
+
     if config_entry.version == 1:
         old_data = {**config_entry.data}
         LOGGER.debug(f"OLD DATA: {async_redact_data(old_data, TO_REDACT)}")
@@ -809,9 +852,74 @@ async def async_migrate_entry(hass, config_entry: ConfigEntry):
             else "",
         }
 
-        config_entry.version = CONFIG_VERSION
-        hass.config_entries.async_update_entry(config_entry, data=data, options=options)
-
+        hass.config_entries.async_update_entry(
+            config_entry, data=data, options=options, version=2
+        )
         LOGGER.debug("Migration to version %s successful", config_entry.version)
+
+    if config_entry.version == 2:
+        if not _is_printer_entry(config_entry):
+            hass.config_entries.async_update_entry(config_entry, version=3)
+            LOGGER.debug("Migration to version %s successful", config_entry.version)
+            return True
+
+        printer_type = config_entry.data["device_type"]
+        serial = config_entry.data["serial"]
+
+        # v3: fan entity unique_ids use the canonical description keys on every printer.
+        # Only swaptek printers had remapped unique_ids, everyone else (including the X2D,
+        # whose override was display-only) is already canonical and needs no registry changes.
+        # Account-level entries (MakerWorld, filament inventory) have no printer data to migrate.
+        if printer_type in SWAPTEK_TOOL_COUNT:
+            id_map = {
+                f"{serial}_{old}": f"{serial}_{new}"
+                for old, new in _SWAPTEK_LEGACY_TO_CANONICAL.items()
+            }
+            registry = er.async_get(hass)
+
+            @callback
+            def _migrate(reg_entry: er.RegistryEntry) -> dict[str, str] | None:
+                new_uid = id_map.get(reg_entry.unique_id)
+                if new_uid is None:
+                    return None
+                if registry.async_get_entity_id(
+                    reg_entry.domain, reg_entry.platform, new_uid
+                ):
+                    # A canonical entity already exists (e.g. created by a dev
+                    # build); drop the stale legacy one rather than collide.
+                    registry.async_remove(reg_entry.entity_id)
+                    return None
+                LOGGER.debug(
+                    "Migrating %s unique_id %s -> %s",
+                    reg_entry.entity_id,
+                    reg_entry.unique_id,
+                    new_uid,
+                )
+                return {"new_unique_id": new_uid}
+
+            await er.async_migrate_entries(hass, config_entry.entry_id, _migrate)
+
+        # Disable entities that are now disabled by default, but only if the
+        # user still has them enabled (disabled_by is None). Entities the user
+        # or integration already disabled are left alone.
+        disable_ids = {f"{serial}_{key}" for key in _DISABLED_BY_DEFAULT_KEYS}
+
+        @callback
+        def _disable_if_enabled(reg_entry: er.RegistryEntry) -> dict[str, Any] | None:
+            if reg_entry.unique_id not in disable_ids:
+                return None
+            if reg_entry.disabled_by is not None:
+                return None
+            LOGGER.debug("Disabling %s on upgrade", reg_entry.entity_id)
+            return {"disabled_by": er.RegistryEntryDisabler.INTEGRATION}
+
+        await er.async_migrate_entries(hass, config_entry.entry_id, _disable_if_enabled)
+
+        hass.config_entries.async_update_entry(config_entry, version=3)
+        LOGGER.debug("Migration to version %s successful", config_entry.version)
+
+    # When adding the next version, structure is as:
+    # if config_entry.version == 3:
+    # not elif so that each upgrade step runs serially to upgrade from 1 to 2 to 3 to 4.
 
     return True

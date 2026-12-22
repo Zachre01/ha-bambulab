@@ -49,6 +49,7 @@ from .coordinator import BambuDataUpdateCoordinator
 from .pybambu.const import (
     AIRDUCT_MODES,
     AMS_CONNECTED_NOZZLES,
+    AMS_DRYING_BLOCKED_REASONS,
     AMS_STATUS_OPTIONS,
     CURRENT_STAGE_OPTIONS,
     GCODE_STATE_OPTIONS,
@@ -69,36 +70,21 @@ def fan_to_percent(speed):
     return math.ceil(percentage / 10) * 10
 
 
-X2D_TRANSLATION_KEYS = {
-    "cooling_fan": "part_fan",
-    "aux_fan": "left_aux_fan",
-    "secondary_aux_fan": "right_aux_fan",
-    "chamber_fan": "exhaust_fan",
-    "cooling_fan_speed": "part_fan_speed",
-    "aux_fan_speed": "left_aux_fan_speed",
-    "secondary_aux_fan_speed": "right_aux_fan_speed",
-    "chamber_fan_speed": "exhaust_fan_speed",
-}
-
-
 def _is_swaptek(coordinator):
     return coordinator.get_model().info.device_type in SWAPTEK_TOOL_COUNT
+
+
+def _has_external_storage_capacity(coordinator):
+    return (
+        _is_swaptek(coordinator)
+        or coordinator.get_model().home_flag.reports_external_capacity
+    )
 
 
 def _has_printtool(coordinator, slot_id):
     return slot_id < 16 + SWAPTEK_TOOL_COUNT.get(
         coordinator.get_model().info.device_type, 0
     )
-
-
-SWAPTEK_FAN_ENTITY_KEYS = {
-    "cooling_fan": "part_fan",
-    "aux_fan": "right_aux_fan",
-    "secondary_aux_fan": "left_aux_fan",
-    "cooling_fan_speed": "part_fan_speed",
-    "aux_fan_speed": "right_aux_fan_speed",
-    "secondary_aux_fan_speed": "left_aux_fan_speed",
-}
 
 
 @dataclass
@@ -230,11 +216,7 @@ AMS_BINARY_SENSORS: tuple[BambuLabAMSBinarySensorEntityDescription, ...] = (
         ),
         exists_fn=lambda coordinator, index: (
             coordinator.get_model().supports_feature(Features.AMS_DRYING)
-            and (
-                coordinator.get_model().ams.data[index].model == "AMS 2 Pro"
-                or coordinator.get_model().ams.data[index].model == "AMS HT"
-                or coordinator.get_model().ams.data[index].model == "AMS 3H"
-            )
+            and coordinator.get_model().ams.data[index].can_dry
         ),
     ),
 )
@@ -559,35 +541,68 @@ PRINTER_SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
             Features.DUAL_NOZZLES
         ),
     ),
+    # aux = left (default)
     BambuLabSensorEntityDescription(
         key="aux_fan_speed",
-        translation_key="aux_fan_speed",
+        translation_key="left_aux_fan_speed",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:fan",
         value_fn=lambda self: self.coordinator.get_model().fans.get_fan_speed(
             FansEnum.AUXILIARY
         ),
-        exists_fn=lambda coordinator: coordinator.get_model().supports_feature(
-            Features.AUX_FAN
+        exists_fn=lambda coordinator: (
+            coordinator.get_model().supports_feature(Features.AUX_FAN)
+            and not coordinator.get_model().supports_feature(Features.SWAPPED_AUX_FAN)
         ),
     ),
+    # aux = right (swaptek)
     BambuLabSensorEntityDescription(
-        key="chamber_fan_speed",
-        translation_key="chamber_fan_speed",
+        key="aux_fan_speed",
+        translation_key="right_aux_fan_speed",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:fan",
         value_fn=lambda self: self.coordinator.get_model().fans.get_fan_speed(
-            FansEnum.CHAMBER
+            FansEnum.AUXILIARY
         ),
         exists_fn=lambda coordinator: (
-            not _is_swaptek(coordinator)
-            and coordinator.get_model().supports_feature(Features.CHAMBER_FAN)
+            coordinator.get_model().supports_feature(Features.AUX_FAN)
+            and coordinator.get_model().supports_feature(Features.SWAPPED_AUX_FAN)
+        ),
+    ),
+    # secondary = right (default)
+    BambuLabSensorEntityDescription(
+        key="secondary_aux_fan_speed",
+        translation_key="right_aux_fan_speed",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:fan",
+        value_fn=lambda self: self.coordinator.get_model().fans.get_fan_speed(
+            FansEnum.SECONDARY_AUXILIARY
+        ),
+        exists_fn=lambda coordinator: (
+            coordinator.get_model().supports_feature(Features.SECONDARY_AUX_FAN)
+            and not coordinator.get_model().supports_feature(Features.SWAPPED_AUX_FAN)
+        ),
+    ),
+    # secondary = left (swaptek)
+    BambuLabSensorEntityDescription(
+        key="secondary_aux_fan_speed",
+        translation_key="left_aux_fan_speed",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:fan",
+        value_fn=lambda self: self.coordinator.get_model().fans.get_fan_speed(
+            FansEnum.SECONDARY_AUXILIARY
+        ),
+        exists_fn=lambda coordinator: (
+            coordinator.get_model().supports_feature(Features.SECONDARY_AUX_FAN)
+            and coordinator.get_model().supports_feature(Features.SWAPPED_AUX_FAN)
         ),
     ),
     BambuLabSensorEntityDescription(
-        key="exhaust_fan_speed",
+        key="chamber_fan_speed",
         translation_key="exhaust_fan_speed",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -595,16 +610,18 @@ PRINTER_SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
         value_fn=lambda self: self.coordinator.get_model().fans.get_fan_speed(
             FansEnum.CHAMBER
         ),
-        exists_fn=_is_swaptek,
+        exists_fn=lambda coordinator: coordinator.get_model().supports_feature(
+            Features.CHAMBER_FAN
+        ),
     ),
     BambuLabSensorEntityDescription(
-        key="h3c_chamber_fan_speed",
+        key="ams3h_chamber_fan_speed",
         translation_key="chamber_fan_speed",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:fan",
         value_fn=lambda self: self.coordinator.get_model().fans.get_fan_speed(
-            FansEnum.H3C_CHAMBER
+            FansEnum.AMS3H_CHAMBER
         ),
         exists_fn=lambda coordinator: (
             coordinator.get_model().info.device_type == Printers.H3C
@@ -612,7 +629,7 @@ PRINTER_SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
     ),
     BambuLabSensorEntityDescription(
         key="cooling_fan_speed",
-        translation_key="cooling_fan_speed",
+        translation_key="part_fan_speed",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
         icon="mdi:fan",
@@ -628,19 +645,6 @@ PRINTER_SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
         icon="mdi:fan",
         value_fn=lambda self: self.coordinator.get_model().fans.get_fan_speed(
             FansEnum.HEATBREAK
-        ),
-    ),
-    BambuLabSensorEntityDescription(
-        key="secondary_aux_fan_speed",
-        translation_key="secondary_aux_fan_speed",
-        native_unit_of_measurement=PERCENTAGE,
-        state_class=SensorStateClass.MEASUREMENT,
-        icon="mdi:fan",
-        value_fn=lambda self: self.coordinator.get_model().fans.get_fan_speed(
-            FansEnum.SECONDARY_AUXILIARY
-        ),
-        exists_fn=lambda coordinator: coordinator.get_model().supports_feature(
-            Features.SECONDARY_AUX_FAN
         ),
     ),
     BambuLabSensorEntityDescription(
@@ -862,6 +866,7 @@ PRINTER_SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
             else None
         ),
         icon_fn=lambda self: self.coordinator.get_model().print_job.file_type_icon,
+        entity_registry_enabled_default=False,
     ),
     BambuLabSensorEntityDescription(
         key="gcode_file_downloaded",
@@ -873,6 +878,7 @@ PRINTER_SENSORS: tuple[BambuLabSensorEntityDescription, ...] = (
             else None
         ),
         icon_fn=lambda self: self.coordinator.get_model().print_job.file_type_icon,
+        entity_registry_enabled_default=False,
     ),
     BambuLabSensorEntityDescription(
         key="subtask_name",
@@ -1056,7 +1062,7 @@ PRINTER_SENSORS += tuple(
         native_unit_of_measurement=UnitOfInformation.KIBIBYTES,
         suggested_unit_of_measurement=UnitOfInformation.GIBIBYTES,
         suggested_display_precision=2,
-        exists_fn=_is_swaptek,
+        exists_fn=_has_external_storage_capacity,
         value_fn=lambda self, key=metric: (
             self.coordinator.get_model().home_flag.usb_capacity_kib(key)
         ),
@@ -1312,8 +1318,33 @@ AMS_SENSORS: tuple[BambuLabAMSSensorEntityDescription, ...] = (
         ),
         exists_fn=lambda coordinator, index: (
             coordinator.get_model().supports_feature(Features.AMS_DRYING)
-            and coordinator.get_model().ams.data[index].model
-            in ["AMS 2 Pro", "AMS HT", "AMS 3H"]
+            and coordinator.get_model().ams.data[index].can_dry
+        ),
+    ),
+    BambuLabAMSSensorEntityDescription(
+        key="drying_blocked",
+        translation_key="drying_blocked",
+        icon="mdi:fan-alert",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.ENUM,
+        options=["none", *AMS_DRYING_BLOCKED_REASONS.values(), "unknown"],
+        value_fn=lambda self: (
+            (self.coordinator.get_model().ams.data[self.index].drying_blocked_reasons)
+            or ["none"]
+        )[0],
+        available_fn=lambda self: (
+            self.coordinator.get_model().ams.data[self.index].drying_blocked_reasons
+            is not None
+        ),
+        extra_attributes=lambda self: {
+            "reasons": self.coordinator.get_model()
+            .ams.data[self.index]
+            .drying_blocked_reasons
+            or []
+        },
+        exists_fn=lambda coordinator, index: (
+            coordinator.get_model().supports_feature(Features.AMS_DRYING)
+            and coordinator.get_model().ams.data[index].can_dry
         ),
     ),
     BambuLabAMSSensorEntityDescription(
