@@ -88,10 +88,9 @@
           "host": "로컬 프린터 IP 주소:",
           "access_code": "접근 코드:",
           "usage_hours": "현재 사용 시간 (선택 사항):",
-          "print_cache_count": "홈 어시스턴트로 캐시 할 모델 수 (무제한의 경우 -1) :",
-          "timelapse_cache_count": "홈 어시스턴트로 캐시 할 Timelapse 비디오 수 (무제한의 경우 -1) :",
           "skip_local_mqtt": "로컬 mqtt 연결 테스트 건너뛰기(권장되지 않음):",
-          "print_cache_max_mb": "캐시된 모델의 최대 총 크기(MB)(크기 제한이 없는 경우 0):"
+          "enable_model_cache": "인쇄 기록 및 재인쇄를 위한 캐시 모델 메타데이터(프린터가 허용하는 경우):",
+          "enable_timelapse_cache": "캐시 타임랩스 썸네일:"
         },
         "sections": {
           "advanced": {
@@ -113,9 +112,8 @@
           "host": "로컬 프린터 IP 주소:",
           "access_code": "접근 코드:",
           "usage_hours": "현재 사용 시간 (선택 사항):",
-          "print_cache_count": "홈 어시스턴트로 캐시 할 모델 수 (무제한의 경우 -1) :",
-          "timelapse_cache_count": "홈 어시스턴트로 캐시 할 Timelapse 비디오 수 (무제한의 경우 -1) :",
-          "print_cache_max_mb": "캐시된 모델의 최대 총 크기(MB)(크기 제한이 없는 경우 0):"
+          "enable_model_cache": "인쇄 기록 및 재인쇄를 위한 캐시 모델 메타데이터(프린터가 허용하는 경우):",
+          "enable_timelapse_cache": "캐시 타임랩스 썸네일:"
         },
         "sections": {
           "advanced": {
@@ -220,10 +218,9 @@
           "access_code": "접근 코드:",
           "local_mqtt": "프린터 mqtt에 직접 연결:",
           "usage_hours": "현재 사용 시간 (선택 사항):",
-          "print_cache_count": "홈 어시스턴트로 캐시 할 모델 수 (무제한의 경우 -1) :",
-          "timelapse_cache_count": "홈 어시스턴트로 캐시 할 Timelapse 비디오 수 (무제한의 경우 -1) :",
           "skip_local_mqtt": "로컬 mqtt 연결 테스트 건너뛰기(권장되지 않음):",
-          "print_cache_max_mb": "캐시된 모델의 최대 총 크기(MB)(크기 제한이 없는 경우 0):"
+          "enable_model_cache": "인쇄 기록 및 재인쇄를 위한 캐시 모델 메타데이터(프린터가 허용하는 경우):",
+          "enable_timelapse_cache": "캐시 타임랩스 썸네일:"
         },
         "sections": {
           "advanced": {
@@ -244,9 +241,8 @@
           "host": "로컬 프린터 IP 주소:",
           "access_code": "접근 코드:",
           "usage_hours": "현재 사용 시간 (선택 사항):",
-          "print_cache_count": "홈 어시스턴트로 캐시 할 모델 수 (무제한의 경우 -1) :",
-          "timelapse_cache_count": "홈 어시스턴트로 캐시 할 Timelapse 비디오 수 (무제한의 경우 -1) :",
-          "print_cache_max_mb": "캐시된 모델의 최대 총 크기(MB)(크기 제한이 없는 경우 0):"
+          "enable_model_cache": "인쇄 기록 및 재인쇄를 위한 캐시 모델 메타데이터(프린터가 허용하는 경우):",
+          "enable_timelapse_cache": "캐시 타임랩스 썸네일:"
         },
         "sections": {
           "advanced": {
@@ -352,6 +348,12 @@
       },
       "p1s_upgrade_installed": {
         "name": "P1S 업그레이드 키트 설치됨"
+      },
+      "fire_extinguisher_connected": {
+        "name": "소화기"
+      },
+      "fire_extinguisher_problem": {
+        "name": "소화기 오류"
       }
     },
     "button": {
@@ -1473,6 +1475,42 @@
           "filament_at_ams_outlet_manual_unload": "필라멘트가 AMS 배출구에 있습니다. 손으로 빼냅니다.",
           "unknown": "알 수 없는 이유"
         }
+      },
+      "laser_task_type": {
+        "name": "작업 유형",
+        "state": {
+          "laser_job": "레이저 작업",
+          "calibration": "구경 측정",
+          "idle": "게으른",
+          "unknown": "알려지지 않은"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "스테이지 진행"
+      },
+      "laser_stage_remaining_time": {
+        "name": "남은 스테이지 시간"
+      },
+      "laser_exhaust_fan": {
+        "name": "배기팬"
+      },
+      "water_cooling_state": {
+        "name": "수냉 상태"
+      },
+      "water_temperature": {
+        "name": "수온"
+      },
+      "water_flow_rate": {
+        "name": "물 흐름율"
+      },
+      "water_level": {
+        "name": "수위"
+      },
+      "laser_power_rating": {
+        "name": "레이저 출력 등급"
+      },
+      "video_download_percentage": {
+        "name": "타임랩스 다운로드"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "panda_devices": "BIQU Panda 장치(브레스, 상태, PWR)",
         "account_printers": "Bambu 계정의 프린터"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "허용하다",
+        "disallow": "차단하다"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name}은(는) 더 이상 귀하의 Bambu 계정에 없습니다.",
       "description": "프린터 {name}({serial})이 Bambu 계정의 프린터 목록에 없습니다. 계정에서 제거한 경우 Bambu Lab 통합에서 해당 항목을 삭제하십시오. 아직 본인 소유라면 동일한 계정에 연결되어 있는지 확인하세요."
+    },
+    "new_mqtt_proxy": {
+      "title": "새로운 MQTT 프록시가 감지되었습니다.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "새로운 페이로드 프로세서가 감지되었습니다.",
+            "description": "`{proxy_domain}` 통합에서는 Bambu Lab 프린터에서 MQTT 메시지를 읽거나 수정할 수 있는 권한이 필요합니다.\n\n**이 결정은 구성된 모든 Bambu Lab 프린터에 적용됩니다.**",
+            "data": {
+              "decision": "이 통합이 메시지를 처리하도록 허용하시겠습니까?"
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -88,10 +88,9 @@
           "host": "Adresse IP de l’imprimante locale :",
           "access_code": "Code d'accès",
           "usage_hours": "Heures d'utilisation actuelles (facultatif) :",
-          "print_cache_count": "Nombre de modèles à mettre en cache dans Home Assistant (-1 pour illimité) :",
-          "timelapse_cache_count": "Nombre de vidéos timelapse à mettre en cache dans Home Assistant (-1 pour illimité) :",
           "skip_local_mqtt": "Ignorer le test de connexion mqtt local (non recommandé) :",
-          "print_cache_max_mb": "Taille totale maximale des modèles mis en cache en Mo (0 pour aucune limite de taille) :"
+          "enable_model_cache": "Mettre en cache les métadonnées du modèle pour l'historique d'impression et la réimpression (lorsque l'imprimante le permet) :",
+          "enable_timelapse_cache": "Cacher les vignettes timelapse :"
         },
         "sections": {
           "advanced": {
@@ -113,9 +112,8 @@
           "host": "Adresse IP de l’imprimante locale :",
           "access_code": "Code d'accès",
           "usage_hours": "Heures d'utilisation actuelles (facultatif) :",
-          "print_cache_count": "Nombre de modèles à mettre en cache dans Home Assistant (-1 pour illimité) :",
-          "timelapse_cache_count": "Nombre de vidéos timelapse à mettre en cache dans Home Assistant (-1 pour illimité) :",
-          "print_cache_max_mb": "Taille totale maximale des modèles mis en cache en Mo (0 pour aucune limite de taille) :"
+          "enable_model_cache": "Mettre en cache les métadonnées du modèle pour l'historique d'impression et la réimpression (lorsque l'imprimante le permet) :",
+          "enable_timelapse_cache": "Cacher les vignettes timelapse :"
         },
         "sections": {
           "advanced": {
@@ -220,10 +218,9 @@
           "access_code": "Code d'accès :",
           "local_mqtt": "Connectez-vous directement à l'imprimante mqtt :",
           "usage_hours": "Heures d'utilisation actuelles (facultatif) :",
-          "print_cache_count": "Nombre de modèles à mettre en cache dans Home Assistant (-1 pour illimité) :",
-          "timelapse_cache_count": "Nombre de vidéos timelapse à mettre en cache dans Home Assistant (-1 pour illimité) :",
           "skip_local_mqtt": "Ignorer le test de connexion mqtt local (non recommandé) :",
-          "print_cache_max_mb": "Taille totale maximale des modèles mis en cache en Mo (0 pour aucune limite de taille) :"
+          "enable_model_cache": "Mettre en cache les métadonnées du modèle pour l'historique d'impression et la réimpression (lorsque l'imprimante le permet) :",
+          "enable_timelapse_cache": "Cacher les vignettes timelapse :"
         },
         "sections": {
           "advanced": {
@@ -244,9 +241,8 @@
           "host": "Adresse IP de l’imprimante locale :",
           "access_code": "Code d'accès",
           "usage_hours": "Heures d'utilisation actuelles (facultatif) :",
-          "print_cache_count": "Nombre de modèles à mettre en cache dans Home Assistant (-1 pour illimité) :",
-          "timelapse_cache_count": "Nombre de vidéos timelapse à mettre en cache dans Home Assistant (-1 pour illimité) :",
-          "print_cache_max_mb": "Taille totale maximale des modèles mis en cache en Mo (0 pour aucune limite de taille) :"
+          "enable_model_cache": "Mettre en cache les métadonnées du modèle pour l'historique d'impression et la réimpression (lorsque l'imprimante le permet) :",
+          "enable_timelapse_cache": "Cacher les vignettes timelapse :"
         },
         "sections": {
           "advanced": {
@@ -352,6 +348,12 @@
       },
       "p1s_upgrade_installed": {
         "name": "Kit de mise à niveau P1S installé"
+      },
+      "fire_extinguisher_connected": {
+        "name": "Extincteur"
+      },
+      "fire_extinguisher_problem": {
+        "name": "Erreur d'extincteur"
       }
     },
     "button": {
@@ -1473,6 +1475,42 @@
           "filament_at_ams_outlet_manual_unload": "Le filament est dans la prise AMS : déchargez-le à la main",
           "unknown": "Raison inconnue"
         }
+      },
+      "laser_task_type": {
+        "name": "Type de tâche",
+        "state": {
+          "laser_job": "Travail au laser",
+          "calibration": "Étalonnage",
+          "idle": "Inactif",
+          "unknown": "Inconnu"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "Progression de l'étape"
+      },
+      "laser_stage_remaining_time": {
+        "name": "Temps d'étape restant"
+      },
+      "laser_exhaust_fan": {
+        "name": "Ventilateur d'extraction"
+      },
+      "water_cooling_state": {
+        "name": "État de refroidissement par eau"
+      },
+      "water_temperature": {
+        "name": "Température de l'eau"
+      },
+      "water_flow_rate": {
+        "name": "Débit d'eau"
+      },
+      "water_level": {
+        "name": "Niveau d'eau"
+      },
+      "laser_power_rating": {
+        "name": "Puissance laser"
+      },
+      "video_download_percentage": {
+        "name": "Téléchargement accéléré"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "panda_devices": "Appareils BIQU Panda (souffle, statut, PWR)",
         "account_printers": "Imprimantes sur votre compte Bambu"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "Permettre",
+        "disallow": "Bloc"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name} n'est plus sur votre compte Bambu",
       "description": "L'imprimante {name} ({serial}) ne figurait pas dans la liste des imprimantes de votre compte Bambu. Si vous l'avez supprimé du compte, supprimez son entrée de l'intégration de Bambu Lab. S'il vous appartient toujours, vérifiez qu'il est lié au même compte."
+    },
+    "new_mqtt_proxy": {
+      "title": "Nouveau proxy MQTT détecté",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Nouveau processeur de charge utile détecté",
+            "description": "L'intégration `{proxy_domain}` demande l'autorisation de lire et/ou de modifier les messages MQTT vers/depuis vos imprimantes Bambu Lab.\n\n**Cette décision s'applique à toutes les imprimantes Bambu Lab configurées.**",
+            "data": {
+              "decision": "Autoriser cette intégration à traiter les messages ?"
+            }
+          }
+        }
+      }
     }
   }
 }

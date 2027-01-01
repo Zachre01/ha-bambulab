@@ -88,10 +88,9 @@
           "host": "Lokaal IP-adres van printer:",
           "access_code": "Toegangscode:",
           "usage_hours": "Huidige gebruiksduur in uren (optioneel):",
-          "print_cache_count": "Aantal modellen om te cache naar Home Assistant (-1 voor onbeperkt):",
-          "timelapse_cache_count": "Aantal Timelapse-video's om te cache naar Home Assistant (-1 voor onbeperkt):",
           "skip_local_mqtt": "Sla de lokale mqtt-verbindingstest over (niet aanbevolen):",
-          "print_cache_max_mb": "Maximale totale grootte van gecachte modellen in MB (0 voor geen groottelimiet):"
+          "enable_model_cache": "Metagegevens van model in cache opslaan voor afdrukgeschiedenis en opnieuw afdrukken (wanneer de printer dit toestaat):",
+          "enable_timelapse_cache": "Timelapse-thumbnails in cache plaatsen:"
         },
         "sections": {
           "advanced": {
@@ -113,9 +112,8 @@
           "host": "Lokaal IP-adres van printer:",
           "access_code": "Toegangscode:",
           "usage_hours": "Huidige gebruiksduur in uren (optioneel):",
-          "print_cache_count": "Aantal modellen om te cache naar Home Assistant (-1 voor onbeperkt):",
-          "timelapse_cache_count": "Aantal Timelapse-video's om te cache naar Home Assistant (-1 voor onbeperkt):",
-          "print_cache_max_mb": "Maximale totale grootte van gecachte modellen in MB (0 voor geen groottelimiet):"
+          "enable_model_cache": "Metagegevens van model in cache opslaan voor afdrukgeschiedenis en opnieuw afdrukken (wanneer de printer dit toestaat):",
+          "enable_timelapse_cache": "Timelapse-thumbnails in cache plaatsen:"
         },
         "sections": {
           "advanced": {
@@ -220,10 +218,9 @@
           "access_code": "Toegangscode:",
           "local_mqtt": "Rechtstreeks verbinding maken met printer mqtt:",
           "usage_hours": "Huidige gebruiksduur in uren (optioneel):",
-          "print_cache_count": "Aantal modellen om te cache naar Home Assistant (-1 voor onbeperkt):",
-          "timelapse_cache_count": "Aantal Timelapse-video's om te cache naar Home Assistant (-1 voor onbeperkt):",
           "skip_local_mqtt": "Sla de lokale mqtt-verbindingstest over (niet aanbevolen):",
-          "print_cache_max_mb": "Maximale totale grootte van gecachte modellen in MB (0 voor geen groottelimiet):"
+          "enable_model_cache": "Metagegevens van model in cache opslaan voor afdrukgeschiedenis en opnieuw afdrukken (wanneer de printer dit toestaat):",
+          "enable_timelapse_cache": "Timelapse-thumbnails in cache plaatsen:"
         },
         "sections": {
           "advanced": {
@@ -244,9 +241,8 @@
           "host": "Lokaal IP-adres van printer:",
           "access_code": "Toegangscode:",
           "usage_hours": "Huidige gebruiksduur in uren (optioneel):",
-          "print_cache_count": "Aantal modellen om te cache naar Home Assistant (-1 voor onbeperkt):",
-          "timelapse_cache_count": "Aantal Timelapse-video's om te cache naar Home Assistant (-1 voor onbeperkt):",
-          "print_cache_max_mb": "Maximale totale grootte van gecachte modellen in MB (0 voor geen groottelimiet):"
+          "enable_model_cache": "Metagegevens van model in cache opslaan voor afdrukgeschiedenis en opnieuw afdrukken (wanneer de printer dit toestaat):",
+          "enable_timelapse_cache": "Timelapse-thumbnails in cache plaatsen:"
         },
         "sections": {
           "advanced": {
@@ -352,6 +348,12 @@
       },
       "p1s_upgrade_installed": {
         "name": "P1S-upgradekit geïnstalleerd"
+      },
+      "fire_extinguisher_connected": {
+        "name": "Brandblusser"
+      },
+      "fire_extinguisher_problem": {
+        "name": "Fout met brandblusser"
       }
     },
     "button": {
@@ -1473,6 +1475,42 @@
           "filament_at_ams_outlet_manual_unload": "Filament bevindt zich in de AMS-uitlaat: verwijder het met de hand",
           "unknown": "Onbekende reden"
         }
+      },
+      "laser_task_type": {
+        "name": "Taaktype",
+        "state": {
+          "laser_job": "Laser klus",
+          "calibration": "Kalibratie",
+          "idle": "Inactief",
+          "unknown": "Onbekend"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "Fasevoortgang"
+      },
+      "laser_stage_remaining_time": {
+        "name": "Resterende podiumtijd"
+      },
+      "laser_exhaust_fan": {
+        "name": "Afzuigventilator"
+      },
+      "water_cooling_state": {
+        "name": "Waterkoeling staat"
+      },
+      "water_temperature": {
+        "name": "Watertemperatuur"
+      },
+      "water_flow_rate": {
+        "name": "Waterdebiet"
+      },
+      "water_level": {
+        "name": "Waterniveau"
+      },
+      "laser_power_rating": {
+        "name": "Laservermogen"
+      },
+      "video_download_percentage": {
+        "name": "Time-lapse downloaden"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "panda_devices": "BIQU Panda-apparaten (Adem, Status, PWR)",
         "account_printers": "Printers op uw Bambu-account"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "Toestaan",
+        "disallow": "Blok"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name} staat niet meer op je Bambu-account",
       "description": "De printer {name} ({serial}) stond niet in de printerlijst van uw Bambu-account. Als je het uit het account hebt verwijderd, verwijder dan de vermelding ervan uit de Bambu Lab-integratie. Als het nog steeds van jou is, controleer dan of het aan hetzelfde account is gekoppeld."
+    },
+    "new_mqtt_proxy": {
+      "title": "Nieuwe MQTT-proxy gedetecteerd",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Nieuwe payloadprocessor gedetecteerd",
+            "description": "De `{proxy_domain}` integratie wil toestemming om MQTT-berichten van/naar uw Bambu Lab-printers te lezen en/of te wijzigen.\n\n**Deze beslissing is van toepassing op alle geconfigureerde Bambu Lab-printers.**",
+            "data": {
+              "decision": "Toestaan ​​dat deze integratie de berichten verwerkt?"
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -51,12 +51,13 @@ def search(lst, predicate, default=None):
     return default
 
 
-def normalize_service_target(data) -> dict:
+def normalize_service_target(data, allow_serial=False) -> dict:
     """Return a copy of service call data with a single device_id/entity_id as a string.
 
     A script's `target:` is validated with ensure_list, so these arrive as lists from YAML
     but as plain strings from the UI. Raises ValueError unless there is a target, and for more
-    than one, because a service call acts on a single printer.
+    than one, because a service call acts on a single printer. With allow_serial, a serial
+    is accepted in place of a target and matched against the printer's own serial.
     """
     normalized = dict(data)
     for key in ("device_id", "entity_id"):
@@ -71,6 +72,10 @@ def normalize_service_target(data) -> dict:
             normalized[key] = value[0]
         else:
             del normalized[key]
+    if allow_serial:
+        serial = normalized.get("serial")
+        if isinstance(serial, str) and serial and "device_id" not in normalized:
+            return normalized
     if "device_id" not in normalized and "entity_id" not in normalized:
         raise ValueError("no device_id or entity_id provided")
     return normalized
@@ -106,9 +111,9 @@ def build_print_project_file_command(device_type: Printers | str, data: dict) ->
     if "//" in filepath:
         url = filepath
     elif device_type in LEGACY_SDCARD_PRINTERS:
-        url = f"file:///sdcard/{filepath}"
+        url = f"file:///sdcard/{filepath.lstrip('/')}"
     else:
-        url = f"ftp:///{filepath}"
+        url = f"ftp:///{filepath.lstrip('/')}"
 
     command["print"]["param"] = f"Metadata/plate_{plate}.gcode"
     command["print"]["url"] = url
@@ -467,6 +472,7 @@ def get_printer_type(modules, default):
         "Bambu Lab H2D Pro": "H2DPRO",
         "Bambu Lab H2S": "H2S",
         "Bambu Lab X2D": "X2D",
+        "Bambu Lab R1": "R1",
     }
 
     for product_name, code in product_map.items():
@@ -615,17 +621,25 @@ def upgrade_template(url: str) -> dict:
     return template
 
 
-def safe_json_loads(raw_bytes):
+def _apply_rewrite(text, rewrite):
+    """Hand decoded JSON text to the rewrite, falling back to the text when it declines."""
+    if rewrite is None:
+        return text
+    rewritten = rewrite(text)
+    return text if rewritten is None else rewritten
+
+
+def safe_json_loads(raw_bytes, rewrite=None):
     # 1. Try proper UTF-8 first (JSON spec default)
     try:
-        return json.loads(raw_bytes.decode("utf-8"))
+        return json.loads(_apply_rewrite(raw_bytes.decode("utf-8"), rewrite))
     except UnicodeDecodeError, json.JSONDecodeError:
         pass
 
     # 2. Latin-1 fallback: preserves bytes exactly
     try:
         text = raw_bytes.decode("latin-1")
-        return json.loads(text)
+        return json.loads(_apply_rewrite(text, rewrite))
     except Exception as e:
         LOGGER.error(f"Failed to decode JSON payload: '{text}'")
         LOGGER.error(f"Exception. Type: {type(e)} Args: {e}")

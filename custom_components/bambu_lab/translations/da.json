@@ -88,10 +88,9 @@
           "host": "Lokal printer-IP-adresse:",
           "access_code": "Adgangskode:",
           "usage_hours": "Aktuelle brugstimer (valgfrit):",
-          "print_cache_count": "Antal modeller til cache til hjemmeassistent (-1 for ubegrænset):",
-          "timelapse_cache_count": "Antal Timelapse-videoer til cache til hjemmeassistent (-1 for ubegrænset):",
           "skip_local_mqtt": "Spring lokal mqtt-forbindelsestest over (anbefales ikke):",
-          "print_cache_max_mb": "Maksimal samlet størrelse af cachelagrede modeller i MB (0 for ingen størrelsesgrænse):"
+          "enable_model_cache": "Cachemodel-metadata til udskriftshistorik og genudskrivning (når printeren tillader det):",
+          "enable_timelapse_cache": "Cache timelapse thumbnails:"
         },
         "sections": {
           "advanced": {
@@ -113,9 +112,8 @@
           "host": "Lokal printer-IP-adresse:",
           "access_code": "Adgangskode:",
           "usage_hours": "Aktuelle brugstimer (valgfrit):",
-          "print_cache_count": "Antal modeller til cache til hjemmeassistent (-1 for ubegrænset):",
-          "timelapse_cache_count": "Antal Timelapse-videoer til cache til hjemmeassistent (-1 for ubegrænset):",
-          "print_cache_max_mb": "Maksimal samlet størrelse af cachelagrede modeller i MB (0 for ingen størrelsesgrænse):"
+          "enable_model_cache": "Cachemodel-metadata til udskriftshistorik og genudskrivning (når printeren tillader det):",
+          "enable_timelapse_cache": "Cache timelapse thumbnails:"
         },
         "sections": {
           "advanced": {
@@ -220,10 +218,9 @@
           "access_code": "Adgangskode:",
           "local_mqtt": "Tilslut direkte til printeren mqtt:",
           "usage_hours": "Aktuelle brugstimer (valgfrit):",
-          "print_cache_count": "Antal modeller til cache til hjemmeassistent (-1 for ubegrænset):",
-          "timelapse_cache_count": "Antal Timelapse-videoer til cache til hjemmeassistent (-1 for ubegrænset):",
           "skip_local_mqtt": "Spring lokal mqtt-forbindelsestest over (anbefales ikke):",
-          "print_cache_max_mb": "Maksimal samlet størrelse af cachelagrede modeller i MB (0 for ingen størrelsesgrænse):"
+          "enable_model_cache": "Cachemodel-metadata til udskriftshistorik og genudskrivning (når printeren tillader det):",
+          "enable_timelapse_cache": "Cache timelapse thumbnails:"
         },
         "sections": {
           "advanced": {
@@ -244,9 +241,8 @@
           "host": "Lokal printer-IP-adresse:",
           "access_code": "Adgangskode:",
           "usage_hours": "Aktuelle brugstimer (valgfrit):",
-          "print_cache_count": "Antal modeller til cache til hjemmeassistent (-1 for ubegrænset):",
-          "timelapse_cache_count": "Antal Timelapse-videoer til cache til hjemmeassistent (-1 for ubegrænset):",
-          "print_cache_max_mb": "Maksimal samlet størrelse af cachelagrede modeller i MB (0 for ingen størrelsesgrænse):"
+          "enable_model_cache": "Cachemodel-metadata til udskriftshistorik og genudskrivning (når printeren tillader det):",
+          "enable_timelapse_cache": "Cache timelapse thumbnails:"
         },
         "sections": {
           "advanced": {
@@ -352,6 +348,12 @@
       },
       "p1s_upgrade_installed": {
         "name": "P1S opgraderingssæt installeret"
+      },
+      "fire_extinguisher_connected": {
+        "name": "Brandslukker"
+      },
+      "fire_extinguisher_problem": {
+        "name": "Brandslukker fejl"
       }
     },
     "button": {
@@ -1473,6 +1475,42 @@
           "filament_at_ams_outlet_manual_unload": "Filament er i AMS-udløbet: aflæs det med hånden",
           "unknown": "Ukendt årsag"
         }
+      },
+      "laser_task_type": {
+        "name": "Opgavetype",
+        "state": {
+          "laser_job": "Laser job",
+          "calibration": "Kalibrering",
+          "idle": "Ledig",
+          "unknown": "Ukendt"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "Etapefremskridt"
+      },
+      "laser_stage_remaining_time": {
+        "name": "Scenetid tilbage"
+      },
+      "laser_exhaust_fan": {
+        "name": "Udstødningsventilator"
+      },
+      "water_cooling_state": {
+        "name": "Vandkølende tilstand"
+      },
+      "water_temperature": {
+        "name": "Vandtemperatur"
+      },
+      "water_flow_rate": {
+        "name": "Vandgennemstrømningshastighed"
+      },
+      "water_level": {
+        "name": "Vandstand"
+      },
+      "laser_power_rating": {
+        "name": "Laserstyrke"
+      },
+      "video_download_percentage": {
+        "name": "Timelapse download"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "panda_devices": "BIQU Panda-enheder (ånde, status, PWR)",
         "account_printers": "Printere på din Bambu-konto"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "Tillade",
+        "disallow": "Blok"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name} er ikke længere på din Bambu-konto",
       "description": "Printeren {name} ({serial}) var ikke på din Bambu-kontos printerliste. Hvis du har fjernet den fra kontoen, skal du slette dens post fra Bambu Lab-integrationen. Hvis den stadig er din, skal du kontrollere, at den er bundet til den samme konto."
+    },
+    "new_mqtt_proxy": {
+      "title": "Ny MQTT-proxy fundet",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Ny nyttelastprocessor fundet",
+            "description": "`{proxy_domain}`-integrationen ønsker tilladelse til at læse og/eller ændre MQTT-meddelelser til/fra dine Bambu Lab-printere.\n\n**Denne beslutning gælder for alle konfigurerede Bambu Lab-printere.**",
+            "data": {
+              "decision": "Vil du tillade denne integration at behandle beskederne?"
+            }
+          }
+        }
+      }
     }
   }
 }

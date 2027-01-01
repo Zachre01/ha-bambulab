@@ -88,10 +88,9 @@
           "host": "Lokalny adres IP drukarki:",
           "access_code": "Kod dostępu:",
           "usage_hours": "Aktualny czas pracy (opcjonalnie):",
-          "print_cache_count": "Bufor modeli do Home Assistant (-1 = bez limitu):",
-          "timelapse_cache_count": "Bufor filmów timelapse do Home Assistant (-1 = bez limitu):",
           "skip_local_mqtt": "Pomiń test połączenia lokalnego mqtt (niezalecane):",
-          "print_cache_max_mb": "Maksymalny całkowity rozmiar modeli w pamięci podręcznej w MB (0 dla braku limitu rozmiaru):"
+          "enable_model_cache": "Metadane modelu pamięci podręcznej dla historii drukowania i ponownego drukowania (jeśli drukarka na to pozwala):",
+          "enable_timelapse_cache": "Miniaturki timelapse w pamięci podręcznej:"
         },
         "sections": {
           "advanced": {
@@ -113,9 +112,8 @@
           "host": "Lokalny adres IP drukarki:",
           "access_code": "Kod dostępu:",
           "usage_hours": "Aktualny czas pracy (opcjonalnie):",
-          "print_cache_count": "Bufor modeli do Home Assistant (-1 = bez limitu):",
-          "timelapse_cache_count": "Bufor filmów timelapse do Home Assistant (-1 = bez limitu):",
-          "print_cache_max_mb": "Maksymalny całkowity rozmiar modeli w pamięci podręcznej w MB (0 dla braku limitu rozmiaru):"
+          "enable_model_cache": "Metadane modelu pamięci podręcznej dla historii drukowania i ponownego drukowania (jeśli drukarka na to pozwala):",
+          "enable_timelapse_cache": "Miniaturki timelapse w pamięci podręcznej:"
         },
         "sections": {
           "advanced": {
@@ -220,10 +218,9 @@
           "access_code": "Kod dostępu:",
           "local_mqtt": "Połącz się bezpośrednio z mqtt drukarki:",
           "usage_hours": "Aktualny czas pracy (opcjonalnie):",
-          "print_cache_count": "Liczba modeli do buforowania asystenta domowego (-1 dla nieograniczonego):",
-          "timelapse_cache_count": "Liczba filmów Timelapse do buforowania asystenta domowego (-1 dla nieograniczonego):",
           "skip_local_mqtt": "Pomiń test połączenia lokalnego mqtt (niezalecane):",
-          "print_cache_max_mb": "Maksymalny całkowity rozmiar modeli w pamięci podręcznej w MB (0 dla braku limitu rozmiaru):"
+          "enable_model_cache": "Metadane modelu pamięci podręcznej dla historii drukowania i ponownego drukowania (jeśli drukarka na to pozwala):",
+          "enable_timelapse_cache": "Miniaturki timelapse w pamięci podręcznej:"
         },
         "sections": {
           "advanced": {
@@ -244,9 +241,8 @@
           "host": "Lokalny adres IP drukarki:",
           "access_code": "Kod dostępu:",
           "usage_hours": "Aktualny czas pracy (opcjonalnie):",
-          "print_cache_count": "Liczba modeli do buforowania asystenta domowego (-1 dla nieograniczonego):",
-          "timelapse_cache_count": "Liczba filmów Timelapse do buforowania asystenta domowego (-1 dla nieograniczonego):",
-          "print_cache_max_mb": "Maksymalny całkowity rozmiar modeli w pamięci podręcznej w MB (0 dla braku limitu rozmiaru):"
+          "enable_model_cache": "Metadane modelu pamięci podręcznej dla historii drukowania i ponownego drukowania (jeśli drukarka na to pozwala):",
+          "enable_timelapse_cache": "Miniaturki timelapse w pamięci podręcznej:"
         },
         "sections": {
           "advanced": {
@@ -352,6 +348,12 @@
       },
       "p1s_upgrade_installed": {
         "name": "Zainstalowany zestaw aktualizacyjny P1S"
+      },
+      "fire_extinguisher_connected": {
+        "name": "Gaśnica"
+      },
+      "fire_extinguisher_problem": {
+        "name": "Błąd gaśnicy"
       }
     },
     "button": {
@@ -1473,6 +1475,42 @@
           "filament_at_ams_outlet_manual_unload": "Filament znajduje się w wylocie AMS: wyładuj go ręcznie",
           "unknown": "Nieznany powód"
         }
+      },
+      "laser_task_type": {
+        "name": "Typ zadania",
+        "state": {
+          "laser_job": "Zadanie laserowe",
+          "calibration": "Kalibrowanie",
+          "idle": "Bezczynny",
+          "unknown": "Nieznany"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "Postęp etapowy"
+      },
+      "laser_stage_remaining_time": {
+        "name": "Pozostały czas etapu"
+      },
+      "laser_exhaust_fan": {
+        "name": "Wentylator wyciągowy"
+      },
+      "water_cooling_state": {
+        "name": "Stan chłodzenia wodą"
+      },
+      "water_temperature": {
+        "name": "Temperatura wody"
+      },
+      "water_flow_rate": {
+        "name": "Natężenie przepływu wody"
+      },
+      "water_level": {
+        "name": "Poziom wody"
+      },
+      "laser_power_rating": {
+        "name": "Moc lasera"
+      },
+      "video_download_percentage": {
+        "name": "Pobieranie poklatkowe"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "panda_devices": "Urządzenia BIQU Panda (Breath, Status, PWR)",
         "account_printers": "Drukarki na Twoim koncie Bambu"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "Umożliwić",
+        "disallow": "Blok"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name} nie jest już na Twoim koncie Bambu",
       "description": "Drukarki {name} ({serial}) nie było na liście drukarek na Twoim koncie Bambu. Jeżeli usunąłeś go z konta, usuń jego wpis z integracji Bambu Lab. Jeśli nadal należy do Ciebie, sprawdź, czy jest powiązany z tym samym kontem."
+    },
+    "new_mqtt_proxy": {
+      "title": "Wykryto nowy serwer proxy MQTT",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Wykryto nowy procesor ładunku",
+            "description": "Integracja `{proxy_domain}` wymaga uprawnień do odczytu i/lub modyfikowania wiadomości MQTT do/z drukarek Bambu Lab.\n\n**Ta decyzja dotyczy wszystkich skonfigurowanych drukarek Bambu Lab.**",
+            "data": {
+              "decision": "Zezwolić tej integracji na przetwarzanie wiadomości?"
+            }
+          }
+        }
+      }
     }
   }
 }

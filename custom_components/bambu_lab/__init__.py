@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+import voluptuous as vol
 from aiohttp import web
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.components.http import HomeAssistantView
@@ -20,11 +21,15 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.helpers import (
+    config_validation as cv,
+)
+from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers import (
     issue_registry,
 )
+from homeassistant.helpers.typing import ConfigType
 
 from .account_discovery import account_issue_id, start_account_discovery
 from .ams_heater_controller import async_setup_ams_heaters
@@ -55,9 +60,19 @@ from .filamentinventory import BambuFilamentCoordinator, async_get_filament_inve
 from .frontend import BambuLabCardRegistration
 from .log_redaction import install_logging_filter, register_auth_token, register_serial
 from .makerworld import create_makerworld_coordinator
+from .payload_processors import create_processor_stores
 from .pybambu.bambu_cloud import BambuCloud
 from .pybambu.const import SWAPTEK_TOOL_COUNT
 from .pybambu.utils import normalize_service_target
+from .websocket import async_register_websocket_commands
+
+CONF_KEEP_CARDS = "keep_cards_registered"
+DATA_KEEP_CARDS = f"{DOMAIN}_keep_cards_registered"
+
+CONFIG_SCHEMA = vol.Schema(
+    {vol.Optional(DOMAIN): {vol.Optional(CONF_KEEP_CARDS): cv.boolean}},
+    extra=vol.ALLOW_EXTRA,
+)
 
 
 class PrintHistoryAPIView(HomeAssistantView):
@@ -302,9 +317,9 @@ class FileCacheFileView(HomeAssistantView):
             return web.json_response({"error": "Internal server error"}, status=500)
 
 
-def _resolve_cached_print_upload_paths(
+def _resolve_cached_print_upload_path(
     cache_root: Path, cache_path: object
-) -> tuple[Path, str] | None:
+) -> str | None:
     """Resolve a dashboard cache path without allowing it outside the shared cache."""
     if (
         not isinstance(cache_path, str)
@@ -333,8 +348,7 @@ def _resolve_cached_print_upload_paths(
     if not local_path.is_file() or local_path.suffix.lower() != ".3mf":
         return None
 
-    remote_path = "/" + PurePosixPath(*relative_path.parts[2:]).as_posix()
-    return local_path, remote_path
+    return local_path
 
 
 class EnsureCacheFileAPIView(HomeAssistantView):
@@ -352,17 +366,25 @@ class EnsureCacheFileAPIView(HomeAssistantView):
             data = await request.json()
             serial = data.get("serial")
             cache_path = data.get("cache_path")
+            remote_path = data.get("remote_path")
             expected_size = data.get("expected_size")
             LOGGER.info(
-                f"EnsureCacheFileAPIView called: serial={serial}, cache_path={cache_path}, expected_size={expected_size}"
+                f"EnsureCacheFileAPIView called: serial={serial}, cache_path={cache_path}, remote_path={remote_path}, expected_size={expected_size}"
             )
-            if not serial or not cache_path or expected_size is None:
+            if not serial or not cache_path or not expected_size or remote_path is None:
                 return web.json_response(
                     {
                         "error": "Missing required parameters: serial, cache_path, expected_size"
                     },
                     status=400,
                 )
+            if (
+                not isinstance(remote_path, str)
+                or not remote_path.startswith("/")
+                or ".." in PurePosixPath(remote_path).parts
+                or not remote_path.lower().endswith(".3mf")
+            ):
+                return web.json_response({"error": "Invalid remote path"}, status=400)
 
             # Find the coordinator for this serial
             coordinator = None
@@ -380,14 +402,11 @@ class EnsureCacheFileAPIView(HomeAssistantView):
 
             model = coordinator.get_model()
             base_cache_path = Path(coordinator.get_file_cache_directory()).parent
-            upload_paths = _resolve_cached_print_upload_paths(
-                base_cache_path, cache_path
-            )
-            if upload_paths is None:
+            local_path = _resolve_cached_print_upload_path(base_cache_path, cache_path)
+            if local_path is None:
                 return web.json_response(
                     {"error": "Invalid cached print path"}, status=400
                 )
-            local_path, remote_path = upload_paths
             LOGGER.debug(
                 f"EnsureCacheFileAPIView: local_path={local_path}, remote_path={remote_path}"
             )
@@ -504,6 +523,19 @@ def _slicer_settings_startup_delay(hass: HomeAssistant, entry: ConfigEntry) -> i
     return 0
 
 
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve dashboard cards even if no printer entry will be set up."""
+    if DOMAIN in config:
+        hass.data[DATA_KEEP_CARDS] = config[DOMAIN].get(CONF_KEEP_CARDS, False)
+        # An enabled printer already handles registration in async_setup_entry.
+        enabled = hass.config_entries.async_entries(
+            DOMAIN, include_ignore=False, include_disabled=False
+        )
+        if not any(_is_printer_entry(entry) for entry in enabled):
+            await _async_update_card_registration(hass)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up the Bambu Lab integration."""
     for config_entry in hass.config_entries.async_entries(DOMAIN):
@@ -555,6 +587,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Do this before anything slow or that can fail, so that dashboards opened while
     # Home Assistant is starting can already load the cards.
     await _async_update_card_registration(hass)
+    async_register_websocket_commands(hass)
+
+    # Load the trusted/rejected payload processor lists before anything can raise
+    # the approval repair issue for a discovered proxy.
+    await create_processor_stores(hass)
 
     try:
         root, media_is_persistent = await hass.async_add_executor_job(
@@ -596,7 +633,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async def handle_service_call(call: ServiceCall):
         LOGGER.debug(f"handle_service_call: {call.service}")
         try:
-            data = normalize_service_target(call.data)
+            data = normalize_service_target(
+                call.data, allow_serial=call.service == "send_json"
+            )
         except ValueError as e:
             LOGGER.error(f"Service call '{call.service}' rejected: {e}")
             return None
@@ -605,6 +644,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Register the services with Home Assistant
     services = {
         "send_command": SupportsResponse.NONE,
+        "send_json": SupportsResponse.ONLY,
         "print_project_file": SupportsResponse.NONE,
         "skip_objects": SupportsResponse.NONE,
         "move_axis": SupportsResponse.NONE,
@@ -686,7 +726,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     del hass.data[DOMAIN][entry.entry_id]
 
     # The cards are shared by all printers and have to survive a reload.
-    if entry.disabled_by:
+    if entry.disabled_by and not _keep_disabled_cards(hass, entry):
         await _async_unregister_unused_cards(hass, entry)
 
     LOGGER.debug("async_unload_entry Done")
@@ -746,14 +786,21 @@ def _wants_cards(entry: ConfigEntry) -> bool:
     return _is_printer_entry(entry) and entry.options.get("register_cards", True)
 
 
+def _keep_disabled_cards(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """An explicit opt-out on the printer always wins."""
+    return hass.data.get(DATA_KEEP_CARDS, False) and _wants_cards(entry)
+
+
 async def _async_update_card_registration(hass: HomeAssistant) -> None:
-    """Register the cards while any enabled printer wants them, otherwise remove them.
+    """Register the cards while any participating printer wants them, otherwise remove them.
 
     Without the removal, turning the option off would leave the resource behind and
     every dashboard would keep downloading the cards (#2174).
     """
     entries = hass.config_entries.async_entries(
-        DOMAIN, include_ignore=False, include_disabled=False
+        DOMAIN,
+        include_ignore=False,
+        include_disabled=hass.data.get(DATA_KEEP_CARDS, False),
     )
     if any(_wants_cards(other) for other in entries):
         await BambuLabCardRegistration(hass).async_register()
@@ -768,9 +815,11 @@ async def _async_update_card_registration(hass: HomeAssistant) -> None:
 async def _async_unregister_unused_cards(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> None:
-    """Remove the cards unless another enabled printer still wants them."""
+    """Remove the cards unless another printer still wants them."""
     entries = hass.config_entries.async_entries(
-        DOMAIN, include_ignore=False, include_disabled=False
+        DOMAIN,
+        include_ignore=False,
+        include_disabled=hass.data.get(DATA_KEEP_CARDS, False),
     )
     if any(
         other.entry_id != entry.entry_id and _wants_cards(other) for other in entries

@@ -511,12 +511,12 @@ class BambuClient:
             self._mock = True
         self._usage_hours = config.get("usage_hours", 0)
         self._username = config.get("username", "")
-        # 0 means no print models are downloaded from the printer at all; only cloud task data is used.
-        self._print_cache_count = max(-1, int(config.get("print_cache_count", 1)))
-        # Total size limit for the print cache in MB. 0 means no size limit (count limit only).
-        self._print_cache_max_mb = max(0, int(config.get("print_cache_max_mb", 0)))
-        self._timelapse_cache_count = max(
-            -1, int(config.get("timelapse_cache_count", 0))
+        self._enable_model_cache = config.get(
+            "enable_model_cache", int(config.get("print_cache_count", 1)) != 0
+        )
+        self._enable_timelapse_cache = config.get(
+            "enable_timelapse_cache",
+            int(config.get("timelapse_cache_count", 1)) != 0,
         )
         self._disable_ssl_verify = config.get("disable_ssl_verify", False)
         self._cache_path = config.get(
@@ -524,9 +524,6 @@ class BambuClient:
         )
         # Shared by all printers so a custom filament learned on one names trays on the others.
         self.custom_filament_store_path = config.get("custom_filament_store_path")
-        self._tcp6000_media_supported = None
-        self._tcp6000_media_storages = []
-        self._tcp6000_media_probe_time = 0.0
         # What the printer last answered port 990 with in cleartext, so the warning isn't repeated.
         self._ftps_cleartext_reply_warned: str | None = None
 
@@ -584,6 +581,94 @@ class BambuClient:
         if self._callback is not None:
             self._callback(event)
 
+    def _describe_sent(self, payload):
+        """What to log for a published payload: its command, or the payload itself.
+
+        The command is a string "command" at the top level, or one in a single
+        top-level section such as "print", "security" or "info". When it can't be
+        identified, the full payload is logged so nothing about the publish is
+        lost.
+        """
+        try:
+            data = json.loads(payload) if isinstance(payload, str) else payload
+            if isinstance(data, dict):
+                if isinstance(data.get("command"), str):
+                    return f"command '{data['command']}'"
+                sections = [
+                    value
+                    for value in data.values()
+                    if isinstance(value, dict) and isinstance(value.get("command"), str)
+                ]
+                if len(sections) == 1:
+                    return f"command '{sections[0]['command']}'"
+        except ValueError:
+            pass
+        return str(payload)
+
+    def publish_to_printer(self, payload):
+        """Publish a JSON payload the proxy produced to the printer's request topic."""
+        result = self.client.publish(f"device/{self._serial}/request", payload)
+        if result.rc == 0:
+            LOGGER.debug(
+                f"Sent {self._describe_sent(payload)} to topic device/{self._serial}/request"
+            )
+            return True
+
+        LOGGER.error(f"Failed to send message to topic device/{self._serial}/request")
+        return False
+
+    def set_json_proxy(self, proxy):
+        """Install the callable the coordinator hands JSON payloads to.
+
+        The proxy is called with a JSON payload (str) and whether it is on its way to the
+        printer (bool), and it drives this client itself with whatever the rewrite service
+        answered: publish_to_printer to send payloads to the printer, handle_received
+        to process payloads as if the printer had sent them. Once called it is in charge
+        of the payload; only an exception out of the proxy lets the payload through as if
+        there were no proxy at all. A proxy that delivers synchronously returns the
+        publish result (False means the printer's broker refused it); one that schedules
+        the chain later returns None.
+        """
+        self._json_proxy = proxy
+
+    def _ask_proxy(self, payload, to_printer):
+        """Offer a JSON payload to the proxy, returning (handled, proxy result).
+
+        A proxy that is installed and does not raise is in charge of the payload whatever
+        it returns. Only an exception behaves as if there were no proxy, and then only
+        that once per distinct failure.
+        """
+        proxy = getattr(self, "_json_proxy", None)
+        if proxy is None:
+            return False, None
+        try:
+            return True, proxy(json.dumps(payload), to_printer)
+        except Exception as e:
+            failure = f"JSON rewrite proxy failed: {type(e)}: {e}"
+            if failure != getattr(self, "_last_proxy_failure", None):
+                self._last_proxy_failure = failure
+                LOGGER.error(failure)
+            return False, None
+
+    def _publish_proxied(self, msg):
+        """Publish a message, giving the JSON proxy the first word on it."""
+        handled, result = self._ask_proxy(msg, True)
+        if handled:
+            # A synchronous pass-through reports the broker result; an asynchronous chain
+            # returns None and stays optimistic until it delivers.
+            return result is not False
+
+        payload = json.dumps(msg)
+        result = self.client.publish(f"device/{self._serial}/request", payload)
+        if result.rc == 0:
+            LOGGER.debug(
+                f"Sent {self._describe_sent(msg)} to topic device/{self._serial}/request"
+            )
+            return True
+
+        LOGGER.error(f"Failed to send message to topic device/{self._serial}/request")
+        return False
+
     def set_camera_enabled(self, enable):
         self._enable_camera = enable and (self.host != "")
         if self._enable_camera:
@@ -598,7 +683,12 @@ class BambuClient:
     @property
     def model_download_enabled(self):
         """Whether each print's 3mf (and the G-code in it) is downloaded from the printer."""
-        return self._enable_ftp and self._print_cache_count != 0
+        return self._enable_ftp and self._enable_model_cache
+
+    @property
+    def timelapse_download_enabled(self):
+        """Whether timelapse videos and thumbnails are downloaded from the printer."""
+        return self._enable_ftp and self._enable_timelapse_cache
 
     @property
     def local_tls_context(self):
@@ -606,52 +696,6 @@ class BambuClient:
             return create_insecure_ssl_context()
         else:
             return create_local_ssl_context()
-
-    @property
-    def tcp6000_media_supported(self):
-        return self._tcp6000_media_supported
-
-    @property
-    def tcp6000_media_storages(self):
-        return self._tcp6000_media_storages
-
-    def probe_remote_media_sources(self, force: bool = False) -> bool:
-        """Probe TCP 6000 media support without listing or downloading files."""
-        from .media_sources import TCP6000_PROBE_TTL_SECONDS
-
-        now = time.time()
-        if (
-            not force
-            and self._tcp6000_media_supported is not None
-            and now - self._tcp6000_media_probe_time < TCP6000_PROBE_TTL_SECONDS
-        ):
-            return self._tcp6000_media_supported
-        if self._mock or not self.ftp_enabled:
-            self._tcp6000_media_supported = False
-            self._tcp6000_media_storages = []
-            self._tcp6000_media_probe_time = now
-            return False
-
-        try:
-            from .media_sources import Tcp6000MediaSource
-
-            source = Tcp6000MediaSource(self, connect_timeout=3.0, command_timeout=5.0)
-            try:
-                self._tcp6000_media_storages = source.probe()
-                self._tcp6000_media_supported = True
-                LOGGER.debug(
-                    f"TCP 6000 media probe succeeded: {self._tcp6000_media_storages}"
-                )
-                return True
-            finally:
-                source.close()
-        except Exception as e:
-            self._tcp6000_media_supported = False
-            self._tcp6000_media_storages = []
-            LOGGER.debug(f"TCP 6000 media probe failed: {type(e)} Args: {e}")
-            return False
-        finally:
-            self._tcp6000_media_probe_time = now
 
     def setup_tls(self):
         if self._local_mqtt:
@@ -689,10 +733,6 @@ class BambuClient:
             self.client.username_pw_set("bblp", password=self._access_code)
         else:
             self.client.username_pw_set(self._username, password=self._auth_token)
-
-        await self._device.print_job.async_prune_print_history_files()
-        await self._device.print_job.async_prune_timelapse_files()
-        await loop.run_in_executor(None, self.probe_remote_media_sources)
 
         LOGGER.debug("Starting MQTT listener thread")
         self._mqtt = MqttThread(self)
@@ -897,6 +937,26 @@ class BambuClient:
     def on_message(self, client, userdata, message):
         """Return the payload when received"""
         try:
+            json_data = safe_json_loads(message.payload)
+        except Exception as e:
+            # Malformed payloads used to be logged and dropped inside handle_received;
+            # don't let one escape the paho callback and tear down the listener loop.
+            LOGGER.error("An exception occurred processing a message:", exc_info=e)
+            LOGGER.debug(message.payload)
+            return
+        handled, _ = self._ask_proxy(json_data, False)
+        if handled:
+            # The proxy is in charge and drives the client with the answers.
+            return
+        self.handle_received(message)
+
+    def handle_received(self, message):
+        """Process a payload from the printer (or one the proxy produced on its behalf).
+
+        The proxy calls this with the payloads it wants processed as received, so it must
+        not go back through on_message: that would offer them to the proxy again.
+        """
+        try:
             if self.client is None:
                 # We have been shut down. Drop any messages we receive late.
                 return
@@ -963,14 +1023,7 @@ class BambuClient:
 
     def publish(self, msg):
         """Publish a custom message"""
-        result = self.client.publish(f"device/{self._serial}/request", json.dumps(msg))
-        status = result.rc
-        if status == 0:
-            LOGGER.debug(f"Sent {msg} to topic device/{self._serial}/request")
-            return True
-
-        LOGGER.error(f"Failed to send message to topic device/{self._serial}/request")
-        return False
+        return self._publish_proxied(msg)
 
     async def refresh(self):
         """Force refresh data"""
@@ -1107,27 +1160,46 @@ class BambuClient:
                     self.client = None
 
         def try_on_message(client, userdata, message):
-            json_data = safe_json_loads(message.payload)
+            try:
+                json_data = safe_json_loads(message.payload)
+            except Exception as e:
+                # A malformed payload must not escape the paho callback during the
+                # connection test; drop it the same way on_message does.
+                LOGGER.error("An exception occurred processing a message:", exc_info=e)
+                LOGGER.debug(message.payload)
+                return
+            if not isinstance(json_data, dict):
+                LOGGER.error(
+                    "An exception occurred processing a message: payload was not a JSON object"
+                )
+                LOGGER.debug(message.payload)
+                return
 
-            # X1 mqtt payload is inconsistent. Adjust it for consistent logging.
-            clean_msg = re.sub(r"\\n *", "", str(message.payload))
-            # And adjust all payload to be meet proper json syntax instead of being pythonized so I can feed it directly into an online json prettifier
-            clean_msg = re.sub(r"\'", '"', str(clean_msg))
-            clean_msg = re.sub(r"True", "true", str(clean_msg))
-            clean_msg = re.sub(r"False", "false", str(clean_msg))
+            log_successful_data = False
+            if log_successful_data:
+                # X1 mqtt payload is inconsistent. Adjust it for consistent logging.
+                clean_msg = re.sub(r"\\n *", "", str(message.payload))
+                # And adjust all payload to be meet proper json syntax instead of being pythonized so I can feed it directly into an online json prettifier
+                clean_msg = re.sub(r"\'", '"', str(clean_msg))
+                clean_msg = re.sub(r"True", "true", str(clean_msg))
+                clean_msg = re.sub(r"False", "false", str(clean_msg))
+                LOGGER.debug(f"try_on_message: Got '{clean_msg}'")
+            else:
+                LOGGER.debug("try_on_message: Received payload from printer.")
 
-            LOGGER.debug(f"try_on_message: Got '{clean_msg}'")
-            if (
-                json_data.get("info")
-                and json_data.get("info").get("command") == "get_version"
-            ):
-                LOGGER.debug("Got Version Command Data")
-                self._device.info_update(data=json_data.get("info"))
+            info = json_data.get("info")
+            if isinstance(info, dict) and info.get("command") == "get_version":
+                LOGGER.debug("Got get_version data")
+                self._device.info_update(data=info)
                 self.received_info = True
-            if (json_data.get("print", {}).get("command", "") == "push_status") and (
-                json_data.get("print", {}).get("msg", 0) == 0
+            print_data = json_data.get("print")
+            if (
+                isinstance(print_data, dict)
+                and print_data.get("command", "") == "push_status"
+                and print_data.get("msg", 0) == 0
             ):
-                self._device.print_update(data=json_data.get("print"))
+                LOGGER.debug("Got push_all data")
+                self._device.print_update(data=print_data)
                 self.received_push = True
             # Observe system command is not needed here because it is not an initial message.
 
@@ -1160,7 +1232,7 @@ class BambuClient:
             self.client.connect(host, self._port)
             self.client.loop_start()
             LOGGER.debug("Waiting for reponse.")
-            return_result = result.get(timeout=10)
+            return_result = result.get(timeout=30)
             if return_result == 0:
                 LOGGER.debug("Connection test was successful")
             else:

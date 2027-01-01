@@ -26,6 +26,21 @@ class Printers(StrEnum):
     X1E = "X1E"
     X1C = "X1C"
     X1 = "X1"
+    R1 = "R1"
+
+
+# Laser engravers/cutters. They share the printers' MQTT protocol, but none of the
+# FDM features apply and the integration only reads their status (#2552).
+LASER_ENGRAVERS = frozenset({Printers.R1})
+
+# print.task_info.task_type on the R1, from captures for #2552. 7 was only seen while
+# idle, before any job or calibration had run since boot.
+LASER_TASK_TYPES = {
+    2: "laser_job",
+    7: "idle",
+    9: "calibration",
+}
+LASER_TASK_TYPE_OPTIONS = [*LASER_TASK_TYPES.values(), "unknown"]
 
 
 # Printers that use file:///sdcard/ URL format for print jobs.
@@ -71,7 +86,7 @@ class Features(IntEnum):
     HYBRID_MODE_BLOCKS_CONTROL = (21,)
     MQTT_ENCRYPTION_FIRMWARE = (22,)
     AIRDUCT_MODE = (23,)
-    SUPPORTS_EARLY_FTP_DOWNLOAD = (24,)
+    USE_TCP6000 = (24,)
     SECONDARY_AUX_FAN = (25,)
     HOTEND_RACK = (26,)
     ACTIVE_CHAMBER_HEATER = (27,)

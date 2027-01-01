@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import os
+import json
 import re
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +37,7 @@ from .const import (
 )
 from .file_cache import cache_root, legacy_cache_dir, migrate_legacy_cache
 from .makerworld import remove_legacy_makerworld_device
+from .payload_processors import PayloadProcessor
 from .pybambu import BambuClient
 from .pybambu.bambu_cloud import BambuCloud
 from .pybambu.commands import (
@@ -58,6 +58,7 @@ from .pybambu.const import (
     AMS_MODELS,
     AMS_MODELS_AND_EXTERNAL_SPOOL,
     AMS_PLACEHOLDER_SERIALS,
+    LASER_ENGRAVERS,
     Features,
 )
 from .pybambu.utils import (
@@ -184,6 +185,14 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         # sensor entity is enabled in the entity registry.
         config["download_gcode"] = self._gcode_file_entity_enabled(config["serial"])
         self.client = BambuClient(config)
+        # Offers the printer's JSON payloads to registered payload processors; see
+        # payload_processors.py.
+        self.payload_processor = PayloadProcessor(
+            hass,
+            self.client,
+            bool(config.get("local_mqtt", False)),
+        )
+        self.client.set_json_proxy(self.payload_processor)
         remove_legacy_makerworld_device(hass, entry)
         remove_legacy_filament_inventory_entity(hass, entry)
 
@@ -391,6 +400,14 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         return self.client.publish(msg)
 
     def _is_service_call_for_me(self, data: dict):
+        # The send_json service also accepts the printer's serial, for scripts that name
+        # printers by serial instead of by device id. A serial that isn't this printer's
+        # is a silent no-op: every printer sees the call, and none of the others should
+        # complain about it.
+        serial = data.get("serial")
+        if isinstance(serial, str) and serial:
+            return serial == self.client._serial
+
         dev_reg = device_registry.async_get(self._hass)
         hadevice = self.get_ha_printer_device()
         if hadevice is None:
@@ -403,6 +420,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
             LOGGER.error(
                 f"Invalid data payload, neither device_id or entity_id provided: {data}"
             )
+            return False
 
         if device_id is not None:
             if entity_id is not None:
@@ -459,7 +477,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         try:
             is_for_me = self._is_service_call_for_me(data)
         except Exception:
-            # Every printer sees the call. Resolving its future here could discard the
+            # Every printer sees the call. Resolving its future as well could discard the
             # result from the printer this call was actually meant for.
             LOGGER.exception(
                 f"Unable to determine the target of service call '{data.get('service')}'"
@@ -470,11 +488,14 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
             return
 
         try:
-            if data.get("service") in ("clear_file_cache", "delete_cached_file"):
-                # Cache deletion is local and is not blocked by MQTT encryption.
+            if data.get("service") in (
+                "clear_file_cache",
+                "delete_cached_file",
+            ):
+                # Cache maintenance is local and is not blocked by MQTT encryption.
                 if data.get("service") == "clear_file_cache":
                     result = await self._service_call_clear_file_cache(data)
-                else:
+                elif data.get("service") == "delete_cached_file":
                     result = await self._service_call_delete_cached_file(data)
             else:
                 result = self._run_service_call(data)
@@ -505,6 +526,12 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
             write_action = False
 
         if write_action:
+            if self.get_model().info.device_type in LASER_ENGRAVERS:
+                # Support for the R1 laser is read-only for now (#2552).
+                LOGGER.error(
+                    f"Service call '{service_call_name}' is not supported on a laser. Its support is read-only."
+                )
+                return False
             if self.get_model().print_fun.mqtt_signature_required:
                 LOGGER.error(
                     "Printer firmware requires mqtt encryption. All control actions are blocked."
@@ -540,6 +567,8 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
                 result = self._service_call_print_project_file(data)
             case "send_command":
                 result = self._service_call_send_gcode(data)
+            case "send_json":
+                result = self._service_call_send_json(data)
             case "start_filament_drying":
                 result = self._service_call_filament_drying(data)
             case "stop_filament_drying":
@@ -618,6 +647,23 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         command = copy.deepcopy(SEND_GCODE_TEMPLATE)
         command["print"]["param"] = f"{data.get('command')}\n"
         self.client.publish(command)
+
+    def _service_call_send_json(self, data: dict):
+        """Send a raw JSON payload to the printer, reporting whether it was sent.
+
+        Success is only whether the payload was handed to the MQTT client; the printer
+        gives no acknowledgement on the request topic.
+        """
+        payload = data.get("payload")
+        if not isinstance(payload, str) or not payload:
+            LOGGER.error("send_json: missing payload")
+            return {"result": False}
+        try:
+            json.loads(payload)
+        except ValueError:
+            LOGGER.error("send_json: payload is not JSON")
+            return {"result": False}
+        return {"result": self.client.publish_to_printer(payload)}
 
     def _service_call_move_axis(self, data: dict):
         axis = data.get("axis").upper()
@@ -1068,6 +1114,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         command = build_print_project_file_command(
             self.config_entry.data["device_type"], data
         )
+        LOGGER.debug(f"_service_call_print_project_file: {command}")
         self.client.publish(command)
 
     async def _async_update_data(self):
@@ -1366,7 +1413,7 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
                 "_publish_timelapse_downloaded: device not registered yet, skipping"
             )
             return
-        path = self.get_model().print_job.last_timelapse_path
+        path = self.get_model().print_job.model_cache.last_timelapse_path
         event_data = {
             "device_id": hadevice.id,
             "name": self.config_entry.options.get("name", ""),
@@ -1516,8 +1563,8 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
             manufacturer="BIQU",
             sw_version=(firmware_version(kind, client) if client else None) or "",
             configuration_url=f"http://{client.host}/" if client else None,
+            **self._via_device(),
         )
-        self._set_via_device(device_info)
         return device_info
 
     def get_hotend_rack_device(self):
@@ -1925,238 +1972,68 @@ class BambuDataUpdateCoordinator(DataUpdateCoordinator):
         return await self.hass.async_add_executor_job(self._get_cached_files, file_type)
 
     def _get_cached_files(self, file_type: str) -> list[dict[str, Any]]:
-        """Synchronously scan the selected cache folder for files and thumbnails."""
-        cache_dir = self.get_file_cache_directory()
-        if not cache_dir:
-            return []
-
-        cache_dir = os.path.join(cache_dir, file_type)
-        if not os.path.exists(cache_dir):
+        """Turn what pybambu reports about one cache type into the API's file
+        entries. Which files the cache holds, and their sidecars' sizes and
+        times, is pybambu's knowledge; this only adds the API's size formatting.
+        The print history also lists the
+        printer-only entries - a manifest standing in for a 3mf that stays on
+        the printer - with its name and date, no thumbnail and no file path."""
+        print_job = self.get_model().print_job
+        if file_type == "prints":
+            entries = print_job.get_print_history()
+        else:
+            entries = print_job.get_timelapse_history()
+        if not entries:
             return []
 
         files = []
-        cache_path = Path(cache_dir)
-        cache_root = Path(
-            self.get_file_cache_directory()
-        )  # Get the root cache directory
+        for entry in entries:
+            file_info = entry.copy()
 
-        # Define file type patterns
-        type_patterns = {
-            "prints": ["*.3mf"],
-            "gcode": ["*.gcode"],
-            "timelapse": ["*.mp4", "*.avi", "*.mov"],
-        }
+            size_bytes = entry["size"]
+            if size_bytes < 1024:
+                size_human = f"{size_bytes} B"
+            elif size_bytes < 1024 * 1024:
+                size_human = f"{size_bytes / 1024:.1f} KB"
+            elif size_bytes < 1024 * 1024 * 1024:
+                size_human = f"{size_bytes / (1024 * 1024):.1f} MB"
+            else:
+                size_human = f"{size_bytes / (1024 * 1024 * 1024):.1f} GB"
 
-        patterns = type_patterns.get(file_type, ["*"])
+            file_info["size_human"] = size_human
 
-        for pattern in patterns:
-            for file_path in cache_path.rglob(pattern):
-                if file_path.is_file():
-                    # Get file stats
-                    stat = file_path.stat()
+            files.append(file_info)
 
-                    # Determine file type
-                    file_ext = file_path.suffix.lower()
-                    if file_ext == ".3mf":
-                        detected_type = "prints"
-                    elif file_ext == ".gcode":
-                        detected_type = "gcode"
-                    elif file_ext in [".mp4", ".avi", ".mov"]:
-                        detected_type = "timelapse"
-                    else:
-                        detected_type = "unknown"
-
-                    if detected_type != file_type:
-                        continue
-
-                    # Look for thumbnail
-                    thumbnail_path = None
-                    if detected_type in ["timelapse", "prints", "gcode"]:
-                        # Create thumbnail candidates relative to cache root
-                        file_relative_path = file_path.relative_to(cache_root)
-                        thumbnail_candidates = [
-                            cache_root
-                            / file_relative_path.parent
-                            / (file_path.stem + ".jpg"),
-                            cache_root
-                            / file_relative_path.parent
-                            / (file_path.stem + ".png"),
-                            cache_root
-                            / file_relative_path.parent
-                            / (file_path.stem + ".jpeg"),
-                        ]
-                        for thumb_path in thumbnail_candidates:
-                            if thumb_path.exists():
-                                thumbnail_path = thumb_path  # Store the real path
-                                break
-
-                    # Format file size
-                    size_bytes = stat.st_size
-                    if size_bytes < 1024:
-                        size_human = f"{size_bytes} B"
-                    elif size_bytes < 1024 * 1024:
-                        size_human = f"{size_bytes / 1024:.1f} KB"
-                    elif size_bytes < 1024 * 1024 * 1024:
-                        size_human = f"{size_bytes / (1024 * 1024):.1f} MB"
-                    else:
-                        size_human = f"{size_bytes / (1024 * 1024 * 1024):.1f} GB"
-
-                    # Build API path relative to cache root (preserves subdirs like 'cache/')
-                    api_path = f"{self.get_model().info.serial}/{file_path.relative_to(cache_root)}"
-                    api_thumbnail_path = None
-                    if thumbnail_path:
-                        api_thumbnail_path = f"{self.get_model().info.serial}/{thumbnail_path.relative_to(cache_root)}"
-
-                    file_info = {
-                        "filename": file_path.name,
-                        "path": api_path,
-                        "type": detected_type,
-                        "size": size_bytes,
-                        "size_human": size_human,
-                        "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
-                        "thumbnail_path": api_thumbnail_path,
-                    }
-
-                    files.append(file_info)
-
-        # Sort by modification time (newest first)
-        files.sort(key=lambda x: x["modified"], reverse=True)
-
+        # pybambu already lists newest first
         return files
 
-    @staticmethod
-    def _cache_sidecar_extensions(file_type: str) -> list[str]:
-        if file_type == "prints":
-            return [".jpg", ".jpeg", ".png", ".slice_info.config", ".gcode"]
-        if file_type in ["gcode", "timelapse"]:
-            return [".jpg", ".jpeg", ".png"]
-        return []
-
-    @staticmethod
-    def _cache_part_patterns(file_type: str) -> list[str]:
-        type_patterns = {
-            "prints": ["*.3mf.part"],
-            "gcode": ["*.gcode.part"],
-            "timelapse": ["*.mp4.part", "*.avi.part", "*.mov.part"],
-        }
-        return type_patterns.get(file_type, [])
-
-    @staticmethod
-    def _cache_sidecar_paths(file_path: Path, file_type: str) -> list[Path]:
-        return [
-            file_path.with_suffix(extension)
-            for extension in BambuDataUpdateCoordinator._cache_sidecar_extensions(
-                file_type
-            )
-        ]
-
     async def delete_cached_file(self, relative_path: str) -> dict[str, Any]:
-        """Delete one cached print model or timelapse and its sidecars."""
-        if not isinstance(relative_path, str) or not relative_path:
+        """Delete a downloaded print model or timelapse, keeping its metadata."""
+        deleted_count, ok = await self.get_model().print_job.async_delete_cached_file(
+            relative_path
+        )
+        if not ok:
             return {"success": False, "error": "Invalid file cache path"}
-
-        cache_root = Path(self.get_file_cache_directory()).resolve()
-        requested_path = Path(relative_path)
-        if (
-            requested_path.is_absolute()
-            or ".." in requested_path.parts
-            or not requested_path.parts
-            or requested_path.parts[0] not in ("prints", "timelapse")
-        ):
-            return {"success": False, "error": "Invalid file cache path"}
-
-        file_type = requested_path.parts[0]
-        allowed_extensions = {
-            "prints": {".3mf"},
-            "timelapse": {".mp4", ".avi", ".mov"},
-        }
-        if requested_path.suffix.lower() not in allowed_extensions[file_type]:
-            return {"success": False, "error": "Unsupported cached file type"}
-
-        file_path = cache_root / requested_path
-        try:
-            file_path.resolve().relative_to(cache_root)
-        except ValueError:
-            return {"success": False, "error": "Invalid file cache path"}
-        if not file_path.is_file():
-            return {"success": False, "error": "Cached file not found"}
-
-        paths = [
-            file_path,
-            *self._cache_sidecar_paths(file_path, file_type),
-            Path(f"{file_path}.part"),
-        ]
-        deleted_count = 0
-        try:
-            for path in paths:
-                if path.is_file():
-                    path.unlink()
-                    deleted_count += 1
-        except OSError as err:
-            LOGGER.error("Error deleting cached file %s: %s", file_path, err)
-            return {"success": False, "error": str(err)}
-
-        LOGGER.info("Deleted cached file %s (%d files)", file_path, deleted_count)
+        LOGGER.info("Deleted cached file %s (%d files)", relative_path, deleted_count)
         return {"success": True, "deleted_count": deleted_count}
 
-    async def clear_file_cache(self, file_type: str = "all") -> dict[str, Any]:
-        """Clear the file cache."""
-        cache_dir = self.get_file_cache_directory()
-        if not cache_dir or not os.path.exists(cache_dir):
-            return {
-                "success": False,
-                "error": "File cache not enabled or directory not found",
-            }
+    async def download_model_to_cache(
+        self, remote_path: str, progress_callback=None
+    ) -> str | None:
+        """Fetch one of the printer's 3mfs into the local cache."""
+        print_job = self.get_model().print_job
+        if progress_callback is None:
+            return await print_job.async_download_model_to_cache(remote_path)
+        return await print_job.async_download_model_to_cache(
+            remote_path, progress_callback
+        )
 
-        try:
-            cache_path = Path(cache_dir)
-            deleted_count = 0
-            deleted_paths = set()
-
-            def delete_path(file_path: Path) -> int:
-                if file_path in deleted_paths:
-                    return 0
-                if not file_path.is_file():
-                    return 0
-                file_path.unlink()
-                deleted_paths.add(file_path)
-                return 1
-
-            if file_type == "all":
-                # Delete all files in cache directory
-                for file_path in cache_path.rglob("*"):
-                    deleted_count += delete_path(file_path)
-            else:
-                # Delete only specific file type
-                type_patterns = {
-                    "prints": ["*.3mf"],
-                    "gcode": ["*.gcode"],
-                    "timelapse": ["*.mp4", "*.avi", "*.mov"],
-                }
-
-                patterns = type_patterns.get(file_type, [])
-                for pattern in patterns:
-                    for file_path in cache_path.rglob(pattern):
-                        deleted_count += delete_path(file_path)
-                        for sidecar_path in self._cache_sidecar_paths(
-                            file_path, file_type
-                        ):
-                            deleted_count += delete_path(sidecar_path)
-                        deleted_count += delete_path(Path(f"{file_path}.part"))
-
-                for pattern in self._cache_part_patterns(file_type):
-                    for file_path in cache_path.rglob(pattern):
-                        deleted_count += delete_path(file_path)
-
-            return {
-                "success": True,
-                "deleted_count": deleted_count,
-                "file_type": file_type,
-            }
-
-        except Exception as e:
-            LOGGER.error(f"Error clearing file cache: {e}")
-            return {"success": False, "error": str(e)}
+    async def download_timelapse_to_cache(
+        self, remote_path: str, progress_callback=None
+    ) -> str | None:
+        return await self.get_model().print_job.async_download_timelapse_to_cache(
+            remote_path, progress_callback
+        )
 
 
 def remove_legacy_filament_inventory_entity(

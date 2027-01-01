@@ -88,10 +88,9 @@
           "host": "Endereço IP Local da Impressora:",
           "access_code": "Código de Acesso:",
           "usage_hours": "Horas de utilização atuais (opcional):",
-          "print_cache_count": "Número de modelos para armazenar em cache para o assistente doméstico (-1 para ilimitado):",
-          "timelapse_cache_count": "Número de vídeos de timelapse para armazenar em cache para o assistente doméstico (-1 para ilimitado):",
           "skip_local_mqtt": "Ignore o teste de conexão mqtt local (não recomendado):",
-          "print_cache_max_mb": "Tamanho total máximo de modelos em cache em MB (0 sem limite de tamanho):"
+          "enable_model_cache": "Metadados do modelo de cache para histórico de impressão e reimpressão (quando a impressora permitir):",
+          "enable_timelapse_cache": "Miniaturas de lapso de tempo em cache:"
         },
         "sections": {
           "advanced": {
@@ -113,9 +112,8 @@
           "host": "Endereço IP Local da Impressora:",
           "access_code": "Código de Acesso:",
           "usage_hours": "Horas de utilização atuais (opcional):",
-          "print_cache_count": "Número de modelos para armazenar em cache para o assistente doméstico (-1 para ilimitado):",
-          "timelapse_cache_count": "Número de vídeos de timelapse para armazenar em cache para o assistente doméstico (-1 para ilimitado):",
-          "print_cache_max_mb": "Tamanho total máximo de modelos em cache em MB (0 sem limite de tamanho):"
+          "enable_model_cache": "Metadados do modelo de cache para histórico de impressão e reimpressão (quando a impressora permitir):",
+          "enable_timelapse_cache": "Miniaturas de lapso de tempo em cache:"
         },
         "sections": {
           "advanced": {
@@ -220,10 +218,9 @@
           "access_code": "Código de Acesso:",
           "local_mqtt": "Conecte-se diretamente à impressora mqtt:",
           "usage_hours": "Horas de utilização atuais (opcional):",
-          "print_cache_count": "Número de modelos para armazenar em cache para o assistente doméstico (-1 para ilimitado):",
-          "timelapse_cache_count": "Número de vídeos de timelapse para armazenar em cache para o assistente doméstico (-1 para ilimitado):",
           "skip_local_mqtt": "Ignore o teste de conexão mqtt local (não recomendado):",
-          "print_cache_max_mb": "Tamanho total máximo de modelos em cache em MB (0 sem limite de tamanho):"
+          "enable_model_cache": "Metadados do modelo de cache para histórico de impressão e reimpressão (quando a impressora permitir):",
+          "enable_timelapse_cache": "Miniaturas de lapso de tempo em cache:"
         },
         "sections": {
           "advanced": {
@@ -244,9 +241,8 @@
           "host": "Endereço IP Local da Impressora:",
           "access_code": "Código de Acesso:",
           "usage_hours": "Horas de utilização atuais (opcional):",
-          "print_cache_count": "Número de modelos para armazenar em cache para o assistente doméstico (-1 para ilimitado):",
-          "timelapse_cache_count": "Número de vídeos de timelapse para armazenar em cache para o assistente doméstico (-1 para ilimitado):",
-          "print_cache_max_mb": "Tamanho total máximo de modelos em cache em MB (0 sem limite de tamanho):"
+          "enable_model_cache": "Metadados do modelo de cache para histórico de impressão e reimpressão (quando a impressora permitir):",
+          "enable_timelapse_cache": "Miniaturas de lapso de tempo em cache:"
         },
         "sections": {
           "advanced": {
@@ -352,6 +348,12 @@
       },
       "p1s_upgrade_installed": {
         "name": "Kit de atualização P1S instalado"
+      },
+      "fire_extinguisher_connected": {
+        "name": "Extintor de incêndio"
+      },
+      "fire_extinguisher_problem": {
+        "name": "Erro do extintor de incêndio"
       }
     },
     "button": {
@@ -1473,6 +1475,42 @@
           "filament_at_ams_outlet_manual_unload": "O filamento está na saída AMS: descarregue-o manualmente",
           "unknown": "Razão desconhecida"
         }
+      },
+      "laser_task_type": {
+        "name": "Tipo de tarefa",
+        "state": {
+          "laser_job": "Trabalho a laser",
+          "calibration": "Calibração",
+          "idle": "Parado",
+          "unknown": "Desconhecido"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "Progresso do estágio"
+      },
+      "laser_stage_remaining_time": {
+        "name": "Tempo restante da etapa"
+      },
+      "laser_exhaust_fan": {
+        "name": "Exaustor"
+      },
+      "water_cooling_state": {
+        "name": "Estado de resfriamento de água"
+      },
+      "water_temperature": {
+        "name": "Temperatura da água"
+      },
+      "water_flow_rate": {
+        "name": "Taxa de fluxo de água"
+      },
+      "water_level": {
+        "name": "Nível de água"
+      },
+      "laser_power_rating": {
+        "name": "Classificação de potência do laser"
+      },
+      "video_download_percentage": {
+        "name": "Download de lapso de tempo"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "panda_devices": "Dispositivos BIQU Panda (respiração, status, PWR)",
         "account_printers": "Impressoras na sua conta Bambu"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "Permitir",
+        "disallow": "Bloquear"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name} não está mais na sua conta Bambu",
       "description": "A impressora {name} ({serial}) não estava na lista de impressoras da sua conta Bambu. Se você o removeu da conta, exclua sua entrada da integração do Bambu Lab. Se ainda for seu, verifique se está vinculado à mesma conta."
+    },
+    "new_mqtt_proxy": {
+      "title": "Novo proxy MQTT detectado",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Novo processador de carga útil detectado",
+            "description": "A integração `{proxy_domain}` deseja permissão para ler e/ou modificar mensagens MQTT de/para suas impressoras Bambu Lab.\n\n**Esta decisão se aplica a todas as impressoras Bambu Lab configuradas.**",
+            "data": {
+              "decision": "Permitir que esta integração processe as mensagens?"
+            }
+          }
+        }
+      }
     }
   }
 }

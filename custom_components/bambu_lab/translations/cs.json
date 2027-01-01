@@ -88,10 +88,9 @@
           "skip_local_mqtt": "Přeskočit test místního připojení MQTT (nedoporučuje se):",
           "host": "Lokální IP adresa tiskárny:",
           "access_code": "Přístupový kód:",
-          "print_cache_count": "Počet modelů k uložení do mezipaměti Home Assistant (-1 pro neomezeně):",
-          "timelapse_cache_count": "Počet časosběrných videí k uložení do mezipaměti Home Assistant (-1 pro neomezeně):",
           "usage_hours": "Aktuální počet provozních hodin (volitelné):",
-          "print_cache_max_mb": "Maximální celková velikost modelů uložených v mezipaměti v MB (0 bez omezení velikosti):"
+          "enable_model_cache": "Ukládat metadata modelu do mezipaměti pro historii tisku a opakovaný tisk (pokud to tiskárna umožňuje):",
+          "enable_timelapse_cache": "Mezipaměť časosběrných miniatur:"
         },
         "sections": {
           "advanced": {
@@ -112,10 +111,9 @@
           "serial": "Sériové číslo:",
           "host": "Lokální IP adresa tiskárny:",
           "access_code": "Přístupový kód:",
-          "print_cache_count": "Počet modelů k uložení do mezipaměti Home Assistant (-1 pro neomezeně):",
-          "timelapse_cache_count": "Počet časosběrných videí k uložení do mezipaměti Home Assistant (-1 pro neomezeně):",
           "usage_hours": "Aktuální počet provozních hodin (volitelné):",
-          "print_cache_max_mb": "Maximální celková velikost modelů uložených v mezipaměti v MB (0 bez omezení velikosti):"
+          "enable_model_cache": "Ukládat metadata modelu do mezipaměti pro historii tisku a opakovaný tisk (pokud to tiskárna umožňuje):",
+          "enable_timelapse_cache": "Mezipaměť časosběrných miniatur:"
         },
         "sections": {
           "advanced": {
@@ -220,10 +218,9 @@
           "access_code": "Přístupový kód:",
           "local_mqtt": "Připojit přímo k MQTT tiskárny:",
           "skip_local_mqtt": "Přeskočit test místního připojení MQTT (nedoporučuje se):",
-          "print_cache_count": "Počet modelů k uložení do mezipaměti Home Assistant (-1 pro neomezeně):",
-          "timelapse_cache_count": "Počet časosběrných videí k uložení do mezipaměti Home Assistant (-1 pro neomezeně):",
           "usage_hours": "Aktuální počet provozních hodin (volitelné):",
-          "print_cache_max_mb": "Maximální celková velikost modelů uložených v mezipaměti v MB (0 bez omezení velikosti):"
+          "enable_model_cache": "Ukládat metadata modelu do mezipaměti pro historii tisku a opakovaný tisk (pokud to tiskárna umožňuje):",
+          "enable_timelapse_cache": "Mezipaměť časosběrných miniatur:"
         },
         "sections": {
           "advanced": {
@@ -243,10 +240,9 @@
         "data": {
           "host": "Lokální IP adresa tiskárny:",
           "access_code": "Přístupový kód:",
-          "print_cache_count": "Počet modelů k uložení do mezipaměti Home Assistant (-1 pro neomezeně):",
-          "timelapse_cache_count": "Počet časosběrných videí k uložení do mezipaměti Home Assistant (-1 pro neomezeně):",
           "usage_hours": "Aktuální počet provozních hodin (volitelné):",
-          "print_cache_max_mb": "Maximální celková velikost modelů uložených v mezipaměti v MB (0 bez omezení velikosti):"
+          "enable_model_cache": "Ukládat metadata modelu do mezipaměti pro historii tisku a opakovaný tisk (pokud to tiskárna umožňuje):",
+          "enable_timelapse_cache": "Mezipaměť časosběrných miniatur:"
         },
         "sections": {
           "advanced": {
@@ -352,6 +348,12 @@
       },
       "p1s_upgrade_installed": {
         "name": "Instalována sada pro upgrade P1S"
+      },
+      "fire_extinguisher_connected": {
+        "name": "Hasicí přístroj"
+      },
+      "fire_extinguisher_problem": {
+        "name": "Chyba hasicího přístroje"
       }
     },
     "button": {
@@ -1473,6 +1475,42 @@
           "filament_at_ams_outlet_manual_unload": "Vlákno je ve výstupu AMS: vyjměte jej ručně",
           "unknown": "Neznámý důvod"
         }
+      },
+      "laser_task_type": {
+        "name": "Typ úkolu",
+        "state": {
+          "laser_job": "Laserová práce",
+          "calibration": "Kalibrace",
+          "idle": "Líný",
+          "unknown": "Neznámý"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "Průběh etapy"
+      },
+      "laser_stage_remaining_time": {
+        "name": "Zbývající čas etapy"
+      },
+      "laser_exhaust_fan": {
+        "name": "Výfukový ventilátor"
+      },
+      "water_cooling_state": {
+        "name": "Stav vodního chlazení"
+      },
+      "water_temperature": {
+        "name": "Teplota vody"
+      },
+      "water_flow_rate": {
+        "name": "Rychlost průtoku vody"
+      },
+      "water_level": {
+        "name": "Hladina vody"
+      },
+      "laser_power_rating": {
+        "name": "Výkon laseru"
+      },
+      "video_download_percentage": {
+        "name": "Timelapse ke stažení"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "panda_devices": "Zařízení BIQU Panda (Breath, Status, PWR)",
         "account_printers": "Tiskárny na vašem účtu Bambu"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "Povolit",
+        "disallow": "Blok"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name} již není na vašem účtu Bambu",
       "description": "Tiskárna {name} ({serial}) nebyla v seznamu tiskáren vašeho účtu Bambu. Pokud jste jej odstranili z účtu, odstraňte jeho záznam z integrace Bambu Lab. Pokud je stále váš, zkontrolujte, zda je vázán na stejný účet."
+    },
+    "new_mqtt_proxy": {
+      "title": "Byl zjištěn nový proxy server MQTT",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Byl zjištěn nový procesor užitečného zatížení",
+            "description": "Integrace `{proxy_domain}` vyžaduje oprávnění číst a/nebo upravovat zprávy MQTT do/z vašich tiskáren Bambu Lab.\n\n**Toto rozhodnutí platí pro všechny nakonfigurované tiskárny Bambu Lab.**",
+            "data": {
+              "decision": "Povolit této integraci zpracování zpráv?"
+            }
+          }
+        }
+      }
     }
   }
 }

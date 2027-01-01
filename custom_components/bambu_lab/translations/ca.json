@@ -88,10 +88,9 @@
           "host": "Adreça IP Local de la Impressora:",
           "access_code": "Codi d'accés:",
           "usage_hours": "Quantitat d'hores d'ús (opcional):",
-          "print_cache_count": "Nombre de models a la memòria cau a l'assistent domèstic (-1 per a il·limitada):",
-          "timelapse_cache_count": "Nombre de vídeos de Timelapse a Cache to Home Assistant (-1 per a il·limitats):",
           "skip_local_mqtt": "Omet la prova de connexió mqtt local (no recomanat):",
-          "print_cache_max_mb": "Mida total màxima dels models a la memòria cau en MB (0 sense límit de mida):"
+          "enable_model_cache": "Metadades del model de memòria cau per a l'historial d'impressió i la reimpressió (quan la impressora ho permet):",
+          "enable_timelapse_cache": "Miniatures de timelapse de memòria cau:"
         },
         "sections": {
           "advanced": {
@@ -113,9 +112,8 @@
           "host": "Adreça IP Local de la Impressora:",
           "access_code": "Codi d'accés:",
           "usage_hours": "Quantitat d'hores d'ús (opcional):",
-          "print_cache_count": "Nombre de models a la memòria cau a l'assistent domèstic (-1 per a il·limitada):",
-          "timelapse_cache_count": "Nombre de vídeos de Timelapse a Cache to Home Assistant (-1 per a il·limitats):",
-          "print_cache_max_mb": "Mida total màxima dels models a la memòria cau en MB (0 sense límit de mida):"
+          "enable_model_cache": "Metadades del model de memòria cau per a l'historial d'impressió i la reimpressió (quan la impressora ho permet):",
+          "enable_timelapse_cache": "Miniatures de timelapse de memòria cau:"
         },
         "sections": {
           "advanced": {
@@ -220,10 +218,9 @@
           "access_code": "Codi d'accés:",
           "local_mqtt": "Connecteu-vos directament a la impressora mqtt:",
           "usage_hours": "Quantitat d'hores d'ús (opcional):",
-          "print_cache_count": "Nombre de models a la memòria cau a l'assistent domèstic (-1 per a il·limitada):",
-          "timelapse_cache_count": "Nombre de vídeos de Timelapse a Cache to Home Assistant (-1 per a il·limitats):",
           "skip_local_mqtt": "Omet la prova de connexió mqtt local (no recomanat):",
-          "print_cache_max_mb": "Mida total màxima dels models a la memòria cau en MB (0 sense límit de mida):"
+          "enable_model_cache": "Metadades del model de memòria cau per a l'historial d'impressió i la reimpressió (quan la impressora ho permet):",
+          "enable_timelapse_cache": "Miniatures de timelapse de memòria cau:"
         },
         "sections": {
           "advanced": {
@@ -244,9 +241,8 @@
           "host": "Adreça IP Local de la Impressora:",
           "access_code": "Codi d'accés:",
           "usage_hours": "Quantitat d'hores d'ús (opcional):",
-          "print_cache_count": "Nombre de models a la memòria cau a l'assistent domèstic (-1 per a il·limitada):",
-          "timelapse_cache_count": "Nombre de vídeos de Timelapse a Cache to Home Assistant (-1 per a il·limitats):",
-          "print_cache_max_mb": "Mida total màxima dels models a la memòria cau en MB (0 sense límit de mida):"
+          "enable_model_cache": "Metadades del model de memòria cau per a l'historial d'impressió i la reimpressió (quan la impressora ho permet):",
+          "enable_timelapse_cache": "Miniatures de timelapse de memòria cau:"
         },
         "sections": {
           "advanced": {
@@ -352,6 +348,12 @@
       },
       "p1s_upgrade_installed": {
         "name": "Kit d'actualització P1S instal·lat"
+      },
+      "fire_extinguisher_connected": {
+        "name": "Extintor d'incendis"
+      },
+      "fire_extinguisher_problem": {
+        "name": "Error de l'extintor"
       }
     },
     "button": {
@@ -1473,6 +1475,42 @@
           "filament_at_ams_outlet_manual_unload": "El filament es troba a la sortida de l'AMS: descarregueu-lo a mà",
           "unknown": "Motiu desconegut"
         }
+      },
+      "laser_task_type": {
+        "name": "Tipus de tasca",
+        "state": {
+          "laser_job": "Treball làser",
+          "calibration": "Calibració",
+          "idle": "Inactiu",
+          "unknown": "Desconegut"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "Progrés d'etapa"
+      },
+      "laser_stage_remaining_time": {
+        "name": "Restant temps d'etapa"
+      },
+      "laser_exhaust_fan": {
+        "name": "Ventilador d'escapament"
+      },
+      "water_cooling_state": {
+        "name": "Estat de refrigeració per aigua"
+      },
+      "water_temperature": {
+        "name": "Temperatura de l'aigua"
+      },
+      "water_flow_rate": {
+        "name": "Caudal d'aigua"
+      },
+      "water_level": {
+        "name": "Nivell de l'aigua"
+      },
+      "laser_power_rating": {
+        "name": "Potència del làser"
+      },
+      "video_download_percentage": {
+        "name": "Descàrrega de timelapse"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "panda_devices": "Dispositius BIQU Panda (Breath, Status, PWR)",
         "account_printers": "Impressores al vostre compte Bambu"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "Permetre",
+        "disallow": "Bloc"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name} ja no és al vostre compte de Bambu",
       "description": "La impressora {name} ({serial}) no estava a la llista d'impressores del vostre compte Bambu. Si l'heu eliminat del compte, suprimiu-ne l'entrada de la integració de Bambu Lab. Si encara és vostre, comproveu que estigui vinculat al mateix compte."
+    },
+    "new_mqtt_proxy": {
+      "title": "S'ha detectat un nou proxy MQTT",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "S'ha detectat un nou processador de càrrega útil",
+            "description": "La integració `{proxy_domain}` vol permís per llegir i/o modificar missatges MQTT a/des de les vostres impressores Bambu Lab.\n\n**Aquesta decisió s'aplica a totes les impressores Bambu Lab configurades.**",
+            "data": {
+              "decision": "Permetre que aquesta integració processi els missatges?"
+            }
+          }
+        }
+      }
     }
   }
 }

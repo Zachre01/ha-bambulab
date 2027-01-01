@@ -109,9 +109,8 @@
           "skip_local_mqtt": "Skip local mqtt connection test (not recommended):",
           "host": "Local Printer IP Address:",
           "access_code": "Access Code:",
-          "print_cache_count": "Number of models to cache to home assistant (-1 for unlimited, 0 for none):",
-          "print_cache_max_mb": "Maximum total size of cached models in MB (0 for no size limit):",
-          "timelapse_cache_count": "Number of timelapse videos to cache to home assistant (-1 for unlimited):",
+          "enable_model_cache": "Cache model metadata for print history and reprinting (when printer allows):",
+          "enable_timelapse_cache": "Cache timelapse thumbnails:",
           "usage_hours": "Current usage hours (optional):"
         },
         "sections": {
@@ -133,9 +132,8 @@
           "serial": "Serial Number:",
           "host": "Local Printer IP Address:",
           "access_code": "Access Code:",
-          "print_cache_count": "Number of models to cache to home assistant (-1 for unlimited, 0 for none):",
-          "print_cache_max_mb": "Maximum total size of cached models in MB (0 for no size limit):",
-          "timelapse_cache_count": "Number of timelapse videos to cache to home assistant (-1 for unlimited):",
+          "enable_model_cache": "Cache model metadata for print history and reprinting (when printer allows):",
+          "enable_timelapse_cache": "Cache timelapse thumbnails:",
           "usage_hours": "Current usage hours (optional):"
         },
         "sections": {
@@ -261,9 +259,8 @@
           "access_code": "Access Code:",
           "local_mqtt": "Connect directly to printer mqtt:",
           "skip_local_mqtt": "Skip local mqtt connection test (not recommended):",
-          "print_cache_count": "Number of models to cache to home assistant (-1 for unlimited, 0 for none):",
-          "print_cache_max_mb": "Maximum total size of cached models in MB (0 for no size limit):",
-          "timelapse_cache_count": "Number of timelapse videos to cache to home assistant (-1 for unlimited):",
+          "enable_model_cache": "Cache model metadata for print history and reprinting (when printer allows):",
+          "enable_timelapse_cache": "Cache timelapse thumbnails:",
           "usage_hours": "Current usage hours (optional):"
         },
         "sections": {
@@ -284,9 +281,8 @@
         "data": {
           "host": "Local Printer IP Address:",
           "access_code": "Access Code:",
-          "print_cache_count": "Number of models to cache to home assistant (-1 for unlimited, 0 for none):",
-          "print_cache_max_mb": "Maximum total size of cached models in MB (0 for no size limit):",
-          "timelapse_cache_count": "Number of timelapse videos to cache to home assistant (-1 for unlimited):",
+          "enable_model_cache": "Cache model metadata for print history and reprinting (when printer allows):",
+          "enable_timelapse_cache": "Cache timelapse thumbnails:",
           "usage_hours": "Current usage hours (optional):"
         },
         "sections": {
@@ -352,6 +348,12 @@
       },
       "right_extruder_filament_state": {
         "name": "Right extruder filament"
+      },
+      "fire_extinguisher_connected": {
+        "name": "Fire extinguisher"
+      },
+      "fire_extinguisher_problem": {
+        "name": "Fire extinguisher error"
       }
     },
     "button": {
@@ -775,6 +777,9 @@
       },
       "model_download_percentage": {
         "name": "Model download"
+      },
+      "video_download_percentage": {
+        "name": "Timelapse download"
       },
       "speed_profile": {
         "name": "Speed profile",
@@ -1473,6 +1478,39 @@
       },
       "hotend_rack_printtool_used_time": {
         "name": "PrintTool {tool_number} print time"
+      },
+      "laser_task_type": {
+        "name": "Task type",
+        "state": {
+          "laser_job": "Laser job",
+          "calibration": "Calibration",
+          "idle": "Idle",
+          "unknown": "Unknown"
+        }
+      },
+      "laser_stage_progress": {
+        "name": "Stage progress"
+      },
+      "laser_stage_remaining_time": {
+        "name": "Stage time remaining"
+      },
+      "laser_exhaust_fan": {
+        "name": "Exhaust fan"
+      },
+      "water_cooling_state": {
+        "name": "Water cooling state"
+      },
+      "water_temperature": {
+        "name": "Water temperature"
+      },
+      "water_flow_rate": {
+        "name": "Water flow rate"
+      },
+      "water_level": {
+        "name": "Water level"
+      },
+      "laser_power_rating": {
+        "name": "Laser power rating"
       }
     },
     "camera": {
@@ -1529,6 +1567,12 @@
         "account_printers": "Printers on your Bambu account",
         "filament_inventory": "Filament Inventory"
       }
+    },
+    "mqtt_proxy_decision": {
+      "options": {
+        "allow": "Allow",
+        "disallow": "Block"
+      }
     }
   },
   "issues": {
@@ -1563,6 +1607,20 @@
     "printer_not_on_account": {
       "title": "{name} is no longer on your Bambu account",
       "description": "The printer {name} ({serial}) was not in your Bambu account's printer list. If you removed it from the account, delete its entry from the Bambu Lab integration. If it is still yours, check it is bound to the same account."
+    },
+    "new_mqtt_proxy": {
+      "title": "New MQTT proxy detected",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "New payload processor detected",
+            "description": "The `{proxy_domain}` integration wants permission to read and/or modify MQTT messages to/from your Bambu Lab printers.\n\n**This decision applies to all configured Bambu Lab printers.**",
+            "data": {
+              "decision": "Allow this integration to process the messages?"
+            }
+          }
+        }
+      }
     }
   }
 }
